@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "description": "Starter skill taxonomy. Extend this list as dataset collection and NLP work discover additional skills. Skill IDs are canonical identifiers, not display labels.",
+  "skills": [
+    {"skill_id": "python", "canonical_name": "Python", "aliases": ["python programming"], "category": "programming_language"},
+    {"skill_id": "javascript", "canonical_name": "JavaScript", "aliases": ["js", "javascript programming"], "category": "programming_language"},
+    {"skill_id": "typescript", "canonical_name": "TypeScript", "aliases": ["ts"], "category": "programming_language"},
+    {"skill_id": "sql", "canonical_name": "SQL", "aliases": ["structured query language"], "category": "database"},
+    {"skill_id": "postgresql", "canonical_name": "PostgreSQL", "aliases": ["postgres"], "category": "database"},
+    {"skill_id": "machine_learning", "canonical_name": "Machine Learning", "aliases": ["ml"], "category": "ai_ml"},
+    {"skill_id": "deep_learning", "canonical_name": "Deep Learning", "aliases": ["dl"], "category": "ai_ml"},
+    {"skill_id": "data_visualization", "canonical_name": "Data Visualization", "aliases": ["data viz"], "category": "data"},
+    {"skill_id": "statistics", "canonical_name": "Statistics", "aliases": ["statistical analysis"], "category": "mathematics"},
+    {"skill_id": "react", "canonical_name": "React", "aliases": ["react.js", "reactjs"], "category": "framework"},
+    {"skill_id": "node_js", "canonical_name": "Node.js", "aliases": ["node", "nodejs"], "category": "runtime"},
+    {"skill_id": "django", "canonical_name": "Django", "aliases": ["django framework"], "category": "framework"},
+    {"skill_id": "excel", "canonical_name": "Microsoft Excel", "aliases": ["excel", "ms excel"], "category": "productivity"},
+    {"skill_id": "power_bi", "canonical_name": "Power BI", "aliases": ["powerbi"], "category": "business_intelligence"},
+    {"skill_id": "communication", "canonical_name": "Communication", "aliases": ["communication skills"], "category": "soft_skill"},
+    {"skill_id": "project_management", "canonical_name": "Project Management", "aliases": ["project planning"], "category": "business"}
+  ]
+}

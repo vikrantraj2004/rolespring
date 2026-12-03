@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://careerai.local/schemas/job_record.schema.json",
+  "title": "CareerAI Job Record",
+  "description": "One normalized job posting. required_skills must contain canonical skill_id values from skills_taxonomy.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["job_id", "source", "title", "description", "career_category_id", "required_skills", "experience_level", "language", "collected_at"],
+  "properties": {
+    "job_id": {"type": "string", "minLength": 1},
+    "source": {"type": "string", "minLength": 1},
+    "original_job_id": {"type": ["string", "null"]},
+    "title": {"type": "string", "minLength": 1},
+    "description": {"type": "string", "minLength": 1},
+    "career_category_id": {"type": "string", "enum": ["software_engineer", "ai_ml_engineer", "product_manager", "data_analyst", "ux_ui_designer", "consultant", "finance_associate"]},
+    "required_skills": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "uniqueItems": true},
+    "experience_level": {"type": "string", "enum": ["entry_level", "junior", "mid_level", "senior", "lead", "unknown"]},
+    "language": {"type": "string", "minLength": 2, "description": "Language tag where known, e.g. en."},
+    "collected_at": {"type": "string", "format": "date"},
+    "source_url": {"type": ["string", "null"], "format": "uri"},
+    "company": {"type": ["string", "null"]},
+    "location": {"type": ["string", "null"]},
+    "employment_type": {"type": ["string", "null"]},
+    "salary_min": {"type": ["number", "null"], "minimum": 0},
+    "salary_max": {"type": ["number", "null"], "minimum": 0},
+    "salary_currency": {"type": ["string", "null"], "minLength": 3, "maxLength": 3}
+  }
+}

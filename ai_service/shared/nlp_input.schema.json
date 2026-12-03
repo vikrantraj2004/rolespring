@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://careerai.local/schemas/nlp_input.schema.json",
+  "title": "CareerAI NLP Input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["document_id", "document_type", "language", "text"],
+  "properties": {
+    "document_id": {"type": "string", "minLength": 1},
+    "document_type": {"type": "string", "enum": ["resume", "job_description"]},
+    "language": {"type": "string", "minLength": 2},
+    "text": {"type": "string", "minLength": 1}
+  }
+}

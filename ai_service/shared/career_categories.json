@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "description": "Initial CareerAI career-category identifiers. Keep these IDs stable across data, NLP, ML, and application code.",
+  "categories": [
+    {"career_category_id": "software_engineer", "display_name": "Software Engineer"},
+    {"career_category_id": "ai_ml_engineer", "display_name": "AI/ML Engineer"},
+    {"career_category_id": "product_manager", "display_name": "Product Manager"},
+    {"career_category_id": "data_analyst", "display_name": "Data Analyst"},
+    {"career_category_id": "ux_ui_designer", "display_name": "UX/UI Designer"},
+    {"career_category_id": "consultant", "display_name": "Consultant"},
+    {"career_category_id": "finance_associate", "display_name": "Finance Associate"}
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://careerai.local/schemas/skill_match_output.schema.json",
+  "title": "CareerAI Skill Match Output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["matched_skills", "related_skills", "missing_skills", "match_percentage", "matching_method"],
+  "properties": {
+    "matched_skills": {"type": "array", "items": {"type": "string"}},
+    "related_skills": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["candidate_skill_id", "required_skill_id", "similarity_score"],
+        "properties": {
+          "candidate_skill_id": {"type": "string"},
+          "required_skill_id": {"type": "string"},
+          "similarity_score": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    },
+    "missing_skills": {"type": "array", "items": {"type": "string"}},
+    "match_percentage": {"type": "number", "minimum": 0, "maximum": 100},
+    "matching_method": {"type": "string", "minLength": 1}
+  }
+}

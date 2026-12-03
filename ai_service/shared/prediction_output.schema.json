@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://careerai.local/schemas/prediction_output.schema.json",
+  "title": "CareerAI Job Classification Output",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["predictions", "model_name", "model_version", "score_type"],
+  "properties": {
+    "predictions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["career_category_id", "score"],
+        "properties": {
+          "career_category_id": {"type": "string", "enum": ["software_engineer", "ai_ml_engineer", "product_manager", "data_analyst", "ux_ui_designer", "consultant", "finance_associate"]},
+          "score": {"type": "number"}
+        }
+      }
+    },
+    "model_name": {"type": "string", "minLength": 1},
+    "model_version": {"type": "string", "minLength": 1},
+    "score_type": {"type": "string", "enum": ["probability", "normalized_score", "decision_score"]}
+  }
+}

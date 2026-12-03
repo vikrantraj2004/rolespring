@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://careerai.local/schemas/skill_match_input.schema.json",
+  "title": "CareerAI Skill Match Input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["candidate_skills", "required_skills"],
+  "properties": {
+    "candidate_skills": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "uniqueItems": true},
+    "required_skills": {"type": "array", "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "uniqueItems": true},
+    "include_semantic_relations": {"type": "boolean", "default": true}
+  }
+}

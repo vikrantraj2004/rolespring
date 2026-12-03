@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://careerai.local/schemas/prediction_input.schema.json",
+  "title": "CareerAI Job Classification Input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["text"],
+  "properties": {
+    "text": {"type": "string", "minLength": 1},
+    "language": {"type": "string", "default": "en"},
+    "top_k": {"type": "integer", "minimum": 1, "maximum": 7, "default": 3}
+  }
+}
