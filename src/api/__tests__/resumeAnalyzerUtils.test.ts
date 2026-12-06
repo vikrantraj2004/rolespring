@@ -240,4 +240,16 @@ test('apiClient.extractResumePdf uploads multipart FormData and integrates with 
       err.status === 422 &&
       /encrypted or password-protected/i.test(err.message)
   );
+
+  // Plain-text 413 gateway rejection (e.g., Vercel 4.5 MB limit) produces a clean PDF_TOO_LARGE error
+  const edge413Client = createFrontendApiClient(async () =>
+    new Response('Request Entity Too Large', { status: 413, headers: { 'content-type': 'text/plain' } })
+  );
+  await assert.rejects(
+    () => edge413Client.extractResumePdf(blob, { filename: 'oversized.pdf' }),
+    (err: unknown) =>
+      err instanceof ApiClientError &&
+      err.status === 413 &&
+      err.code === 'PDF_TOO_LARGE'
+  );
 });

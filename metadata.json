@@ -1,5 +1,5 @@
 {
-  "name": "Anshu CareerAI",
+  "name": "RoleSpring",
   "description": "An intelligent, full-stack AI career mentorship and planning platform designed to accelerate career growth, build resumes, conduct mock interviews, and match skills with perfect jobs.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

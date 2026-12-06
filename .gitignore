@@ -50,5 +50,11 @@ ai_service/data_pipeline/outputs/
 **/data/raw/
 **/outputs/
 
+# Required curated job catalogue dataset for Railway GitHub deployments
+!ai_service/data_pipeline/outputs/
+ai_service/data_pipeline/outputs/*
+!ai_service/data_pipeline/outputs/jobs_clean.jsonl
+
 # Local IDE workspace files
 *.code-workspace
+.neon

@@ -1,0 +1,42 @@
+# Keep Docker build context minimal when building from repo root (`ai_service/Dockerfile`)
+.git
+.gitignore
+.ebextensions
+.pytest_cache
+.vscode
+.idea
+
+# Local virtual environments & Node dependencies (never copy into Python container)
+.venv*
+venv
+env
+node_modules
+**/__pycache__
+**/*.py[cod]
+*.log
+
+# Secrets & local environment files
+.env
+.env.*
+!.env.example
+
+# Frontend / Express files (not needed in Python AI container)
+src
+server
+dist
+build
+assets
+index.html
+metadata.json
+package.json
+package-lock.json
+tsconfig.json
+vite.config.ts
+server.ts
+Procfile
+DEPLOYMENT.md
+README.md
+
+# Training/raw datasets unneeded at inference runtime (keep ai_service/data_pipeline/outputs/jobs_clean.jsonl)
+ai_service/data_pipeline/raw
+ai_service/career_models/data

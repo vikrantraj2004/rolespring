@@ -1,11 +1,21 @@
-import { useState, useRef, useMemo } from 'react';
+import { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 import { apiClient, ApiClientError } from '../api/client';
+import {
+  buildResumeSavePayload,
+  buildResumeSaveSignature,
+  formatPersistenceError,
+  isUnauthorizedError,
+  saveResumeAnalysisIfChanged,
+} from '../api/persistenceSync';
 import type {
   CareerPredictionResponse,
   NlpOutput,
   PdfExtractionResponse,
+  PersistedResumeAnalysis,
+  PersistedResumeListItem,
   ResumeFeedback,
+  SaveResumeAnalysisRequest,
 } from '../types';
 import {
   CAREER_MODEL_LIMITATION_NOTES,
@@ -32,6 +42,9 @@ import {
   Upload,
   X,
   RefreshCw,
+  Trash2,
+  History,
+  CloudCheck,
 } from 'lucide-react';
 
 interface ResumeAnalyzerProps {
@@ -42,6 +55,8 @@ interface ResumeAnalyzerProps {
   initialCareerResult?: CareerPredictionResponse | null;
   onNlpResultChange?: (result: NlpOutput | null) => void;
   onCareerResultChange?: (result: CareerPredictionResponse | null) => void;
+  onAnalysisSaved?: () => void;
+  onUnauthorized?: () => void;
 }
 
 const TEMPLATES = [
@@ -70,6 +85,8 @@ export default function ResumeAnalyzer({
   initialCareerResult = null,
   onNlpResultChange,
   onCareerResultChange,
+  onAnalysisSaved,
+  onUnauthorized,
 }: ResumeAnalyzerProps) {
   const [resumeText, setResumeText] = useState('');
   const [targetRole, setTargetRole] = useState(initialTargetRole || 'Software Engineer');
@@ -100,13 +117,28 @@ export default function ResumeAnalyzer({
   const [pdfNotice, setPdfNotice] = useState('');
   const [isDraggingPdf, setIsDraggingPdf] = useState(false);
 
+  // Persisted resume history & save states
+  const [savedResumes, setSavedResumes] = useState<PersistedResumeListItem[]>([]);
+  const [savedListLoading, setSavedListLoading] = useState(false);
+  const [savedListError, setSavedListError] = useState('');
+  const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
+  const [savingAnalysis, setSavingAnalysis] = useState(false);
+  const [saveNotice, setSaveNotice] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [pendingRetryPayload, setPendingRetryPayload] =
+    useState<SaveResumeAnalysisRequest | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pdfAbortControllerRef = useRef<AbortController | null>(null);
 
   // Cache last analyzed text to avoid duplicate NLP/career requests for unchanged text
   const lastNlpTextRef = useRef<string | null>(null);
   const lastCareerTextRef = useRef<string | null>(null);
+  const lastSavedSignatureRef = useRef<string | null>(null);
   const docCounterRef = useRef<number>(0);
+  const isMountedRef = useRef(true);
+  const fallbackTimerRef = useRef<number | null>(null);
+  const initialHydrationDoneRef = useRef(false);
 
   const normalizedExistingSet = useMemo(
     () => new Set(candidateSkills.map((s) => s.trim().toLowerCase()).filter(Boolean)),
@@ -241,7 +273,7 @@ export default function ResumeAnalyzer({
     fileInputRef.current?.click();
   };
 
-  const initializeSelectionFromNlp = (output: NlpOutput) => {
+  const initializeSelectionFromNlp = useCallback((output: NlpOutput) => {
     const nextSelected: Record<string, boolean> = {};
     for (const item of output.extracted_skills) {
       const label = item.canonical_name;
@@ -257,11 +289,210 @@ export default function ResumeAnalyzer({
       }
     }
     setSelectedSkillsToMerge(nextSelected);
+  }, [normalizedExistingSet]);
+
+  const applyRestoredAnalysis = useCallback(
+    (record: PersistedResumeAnalysis) => {
+      const trimmed = record.resumeText.trim();
+      setActiveSavedId(record.id);
+      setTargetRole(record.targetRole);
+      setResumeText(record.resumeText);
+      setFeedback(record.feedback ?? null);
+      setNlpResult(record.nlpResult ?? null);
+      onNlpResultChange?.(record.nlpResult ?? null);
+      setCareerResult(record.careerPrediction ?? null);
+      onCareerResultChange?.(record.careerPrediction ?? null);
+
+      if (record.nlpResult) {
+        lastNlpTextRef.current = trimmed;
+        initializeSelectionFromNlp(record.nlpResult);
+      } else {
+        lastNlpTextRef.current = null;
+      }
+      lastCareerTextRef.current = record.careerPrediction ? trimmed : null;
+
+      if (record.pdfFilename) {
+        setUploadedPdf({
+          filename: record.pdfFilename,
+          file_size_bytes: 0,
+          page_count: record.pdfPageCount ?? 1,
+          character_count: record.pdfCharacterCount ?? record.resumeText.length,
+          extracted_text: record.resumeText,
+        });
+        setPdfNotice(`Loaded saved analysis from ${record.pdfFilename}.`);
+      } else {
+        setUploadedPdf(null);
+        setPdfNotice('');
+      }
+
+      const payload = buildResumeSavePayload({
+        targetRole: record.targetRole,
+        resumeText: record.resumeText,
+        uploadedPdf: record.pdfFilename
+          ? {
+              filename: record.pdfFilename,
+              file_size_bytes: 0,
+              page_count: record.pdfPageCount ?? 1,
+              character_count: record.pdfCharacterCount ?? record.resumeText.length,
+              extracted_text: record.resumeText,
+            }
+          : null,
+        feedback: record.feedback ?? null,
+        nlpResult: record.nlpResult ?? null,
+        careerPrediction: record.careerPrediction ?? null,
+      });
+      lastSavedSignatureRef.current = payload ? buildResumeSaveSignature(payload) : null;
+      setSaveNotice('Restored saved analysis');
+      setSaveError('');
+      setError('');
+      setNlpError('');
+      setCareerError('');
+    },
+    [initializeSelectionFromNlp, onCareerResultChange, onNlpResultChange]
+  );
+
+  const fetchSavedResumesList = useCallback(
+    async (signal?: AbortSignal, restoreLatestIfEmpty = false) => {
+      setSavedListLoading(true);
+      setSavedListError('');
+      try {
+        const res = await apiClient.listResumes({ limit: 20, offset: 0 }, signal);
+        if (signal?.aborted || !isMountedRef.current) return;
+        setSavedResumes(res.items);
+
+        if (restoreLatestIfEmpty && res.items.length > 0 && !initialHydrationDoneRef.current) {
+          initialHydrationDoneRef.current = true;
+          const full = await apiClient.getResume(res.items[0].id, signal);
+          if (!signal?.aborted && isMountedRef.current) {
+            applyRestoredAnalysis(full);
+          }
+        } else {
+          initialHydrationDoneRef.current = true;
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || signal?.aborted) return;
+        if (isUnauthorizedError(err)) {
+          onUnauthorized?.();
+          return;
+        }
+        setSavedListError(
+          formatPersistenceError(err, 'Unable to load your saved resume analyses.')
+        );
+      } finally {
+        if (!signal?.aborted && isMountedRef.current) {
+          setSavedListLoading(false);
+        }
+      }
+    },
+    [applyRestoredAnalysis, onUnauthorized]
+  );
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const controller = new AbortController();
+    void fetchSavedResumesList(controller.signal, !resumeText.trim());
+    return () => {
+      isMountedRef.current = false;
+      controller.abort();
+      pdfAbortControllerRef.current?.abort();
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+      }
+    };
+    // Run once per mount (React StrictMode aborts the first effect cleanly).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const persistCurrentAnalysis = async (payload: SaveResumeAnalysisRequest) => {
+    setSavingAnalysis(true);
+    setSaveError('');
+    try {
+      const result = await saveResumeAnalysisIfChanged(
+        payload,
+        lastSavedSignatureRef.current,
+        apiClient
+      );
+      if (!isMountedRef.current) return;
+      if (!result.ok) {
+        if (result.unauthorized) {
+          onUnauthorized?.();
+          return;
+        }
+        setPendingRetryPayload(payload);
+        setSaveError(result.errorMessage || 'Unable to save resume analysis.');
+        setSaveNotice('');
+        return;
+      }
+
+      setPendingRetryPayload(null);
+      lastSavedSignatureRef.current = result.signature;
+      if (result.analysis) {
+        setActiveSavedId(result.analysis.id);
+      }
+      setSaveNotice(
+        result.deduplicated
+          ? 'Already saved in your history'
+          : 'Saved to your history'
+      );
+      if (!result.skipped && !result.deduplicated) {
+        await fetchSavedResumesList(undefined, false);
+        onAnalysisSaved?.();
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setSavingAnalysis(false);
+      }
+    }
   };
 
-  const runNlpAndCareerIntelligence = async (rawText: string, forceRefresh = false) => {
+  const handleLoadSavedResume = async (id: string) => {
+    setSavedListError('');
+    try {
+      const full = await apiClient.getResume(id);
+      if (!isMountedRef.current) return;
+      applyRestoredAnalysis(full);
+    } catch (err) {
+      if (isUnauthorizedError(err)) {
+        onUnauthorized?.();
+        return;
+      }
+      setSavedListError(formatPersistenceError(err, 'Unable to open saved resume analysis.'));
+    }
+  };
+
+  const handleDeleteSavedResume = async (id: string) => {
+    setSavedListError('');
+    try {
+      await apiClient.deleteResume(id);
+      if (!isMountedRef.current) return;
+      setSavedResumes((prev) => prev.filter((item) => item.id !== id));
+      if (activeSavedId === id) {
+        setActiveSavedId(null);
+        lastSavedSignatureRef.current = null;
+        setSaveNotice('');
+      }
+      onAnalysisSaved?.();
+    } catch (err) {
+      if (isUnauthorizedError(err)) {
+        onUnauthorized?.();
+        return;
+      }
+      setSavedListError(formatPersistenceError(err, 'Unable to delete saved resume analysis.'));
+    }
+  };
+
+  const runNlpAndCareerIntelligence = async (
+    rawText: string,
+    forceRefresh = false
+  ): Promise<{
+    nlp: NlpOutput | null;
+    career: CareerPredictionResponse | null;
+    succeeded: boolean;
+  }> => {
     const trimmed = rawText.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      return { nlp: nlpResult, career: careerResult, succeeded: false };
+    }
 
     setMergeFeedback('');
 
@@ -269,6 +500,10 @@ export default function ResumeAnalyzer({
       forceRefresh || lastNlpTextRef.current !== trimmed || nlpResult === null;
     const shouldRunCareer =
       forceRefresh || lastCareerTextRef.current !== trimmed || careerResult === null;
+
+    let latestNlp: NlpOutput | null = nlpResult;
+    let latestCareer: CareerPredictionResponse | null = careerResult;
+    let anySucceeded = false;
 
     const tasks: Promise<void>[] = [];
 
@@ -282,6 +517,8 @@ export default function ResumeAnalyzer({
         apiClient
           .extractSkills(buildNlpExtractPayload(trimmed, docId))
           .then((res) => {
+            latestNlp = res;
+            anySucceeded = true;
             lastNlpTextRef.current = trimmed;
             setNlpResult(res);
             onNlpResultChange?.(res);
@@ -295,7 +532,7 @@ export default function ResumeAnalyzer({
             setNlpError(msg);
           })
           .finally(() => {
-            setNlpLoading(false);
+            if (isMountedRef.current) setNlpLoading(false);
           })
       );
     }
@@ -308,6 +545,8 @@ export default function ResumeAnalyzer({
         apiClient
           .predictCareer(buildCareerPredictPayload(trimmed, 3), { modelType: 'svm' })
           .then((res) => {
+            latestCareer = res;
+            anySucceeded = true;
             lastCareerTextRef.current = trimmed;
             setCareerResult(res);
             onCareerResultChange?.(res);
@@ -320,12 +559,13 @@ export default function ResumeAnalyzer({
             setCareerError(msg);
           })
           .finally(() => {
-            setCareerLoading(false);
+            if (isMountedRef.current) setCareerLoading(false);
           })
       );
     }
 
     await Promise.all(tasks);
+    return { nlp: latestNlp, career: latestCareer, succeeded: anySucceeded };
   };
 
   const handleAnalyze = async () => {
@@ -336,15 +576,23 @@ export default function ResumeAnalyzer({
 
     setLoading(true);
     setError('');
+    setSaveNotice('');
+    setSaveError('');
     setFeedback(null);
 
     // Run NLP extraction + SVM career prediction alongside existing Gemini analyzer
-    // (non-blocking relative to Gemini and deduplicated for unchanged resumeText).
-    void runNlpAndCareerIntelligence(resumeText, false);
+    const pythonPromise = runNlpAndCareerIntelligence(resumeText, false);
+    let resolvedFeedback: ResumeFeedback | null = null;
+    let geminiSucceeded = false;
+
+    const geminiController = new AbortController();
+    const geminiTimeoutId = window.setTimeout(() => geminiController.abort(), 35_000);
 
     try {
       const response = await fetch('/api/ai/resume-analyze', {
         method: 'POST',
+        credentials: 'include',
+        signal: geminiController.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           resumeText,
@@ -353,8 +601,10 @@ export default function ResumeAnalyzer({
       });
 
       const data = await response.json();
-      if (response.ok) {
-        setFeedback(data.feedback);
+      if (response.ok && data.feedback) {
+        resolvedFeedback = data.feedback as ResumeFeedback;
+        geminiSucceeded = true;
+        setFeedback(resolvedFeedback);
       } else {
         throw new Error(data.message || 'Failed to analyze resume');
       }
@@ -365,7 +615,10 @@ export default function ResumeAnalyzer({
       );
 
       // Fallback preconfigured highly-intelligent feedback
-      setTimeout(() => {
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+      }
+      fallbackTimerRef.current = window.setTimeout(() => {
         const fallback: ResumeFeedback = {
           overallScore: 72,
           grammarRating: 'Excellent',
@@ -397,10 +650,30 @@ export default function ResumeAnalyzer({
             'System Profiling',
           ],
         };
-        setFeedback(fallback);
+        if (isMountedRef.current) {
+          setFeedback(fallback);
+        }
       }, 1000);
     } finally {
-      setLoading(false);
+      window.clearTimeout(geminiTimeoutId);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
+    }
+
+    const pythonRes = await pythonPromise;
+    if (geminiSucceeded || pythonRes.succeeded) {
+      const savePayload = buildResumeSavePayload({
+        targetRole,
+        resumeText,
+        uploadedPdf,
+        feedback: resolvedFeedback,
+        nlpResult: pythonRes.nlp,
+        careerPrediction: pythonRes.career,
+      });
+      if (savePayload) {
+        void persistCurrentAnalysis(savePayload);
+      }
     }
   };
 
@@ -410,7 +683,22 @@ export default function ResumeAnalyzer({
       return;
     }
     setError('');
-    await runNlpAndCareerIntelligence(resumeText, false);
+    setSaveNotice('');
+    setSaveError('');
+    const pythonRes = await runNlpAndCareerIntelligence(resumeText, false);
+    if (pythonRes.succeeded) {
+      const savePayload = buildResumeSavePayload({
+        targetRole,
+        resumeText,
+        uploadedPdf,
+        feedback,
+        nlpResult: pythonRes.nlp,
+        careerPrediction: pythonRes.career,
+      });
+      if (savePayload) {
+        void persistCurrentAnalysis(savePayload);
+      }
+    }
   };
 
   const toggleSkillSelection = (label: string) => {
@@ -719,7 +1007,101 @@ export default function ResumeAnalyzer({
             )}
           </button>
         </div>
+
+        {(savingAnalysis || saveNotice || saveError) && (
+          <div className="pt-1">
+            {savingAnalysis && (
+              <p className="text-xs text-slate-500 flex items-center gap-1.5 font-medium">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500" />
+                <span>Saving analysis to your account...</span>
+              </p>
+            )}
+            {!savingAnalysis && saveNotice && !saveError && (
+              <p className="text-xs text-emerald-700 flex items-center gap-1.5 font-medium">
+                <CloudCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{saveNotice}</span>
+              </p>
+            )}
+            {saveError && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between gap-2 text-xs text-rose-700 font-semibold">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{saveError}</span>
+                </div>
+                {pendingRetryPayload && (
+                  <button
+                    type="button"
+                    onClick={() => void persistCurrentAnalysis(pendingRetryPayload)}
+                    className="px-2.5 py-1 bg-rose-600 text-white rounded-lg text-[10px] font-bold cursor-pointer shrink-0"
+                  >
+                    Retry Save
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Saved Resume Analyses History */}
+      {(savedListLoading || savedResumes.length > 0 || savedListError) && (
+        <div className="p-5 bg-white rounded-2xl border border-slate-100 shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <History className="w-4 h-4 text-indigo-500" />
+              <span>Saved Resume Analyses ({savedResumes.length})</span>
+            </h4>
+            {savedListLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />}
+          </div>
+          {savedListError && (
+            <p className="text-xs text-rose-600 font-medium">{savedListError}</p>
+          )}
+          {savedResumes.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {savedResumes.slice(0, 6).map((item) => {
+                const isActive = item.id === activeSavedId;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-xs ${
+                      isActive
+                        ? 'bg-indigo-50/50 border-indigo-200'
+                        : 'bg-slate-50/50 border-slate-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadSavedResume(item.id)}
+                      className="text-left min-w-0 flex-1 cursor-pointer space-y-0.5"
+                    >
+                      <div className="font-bold text-slate-800 truncate flex items-center gap-2">
+                        <span>{item.targetRole}</span>
+                        {item.overallScore !== null && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-100 text-[10px] font-bold">
+                            Score {item.overallScore}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {item.pdfFilename ? `${item.pdfFilename} · ` : ''}
+                        {new Date(item.createdAt).toLocaleDateString()}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSavedResume(item.id)}
+                      aria-label={`Delete saved resume analysis for ${item.targetRole}`}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* NLP Skill Extraction & SVM Career Prediction Panel */}
       {(nlpLoading || nlpResult || nlpError || careerLoading || careerResult || careerError) && (

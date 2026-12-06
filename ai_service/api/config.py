@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 API_DIR: Path = Path(__file__).resolve().parent
@@ -56,6 +56,7 @@ class Settings:
     warm_embeddings_on_startup: bool
     max_pdf_bytes: int = DEFAULT_MAX_PDF_BYTES
     max_pdf_pages: int = DEFAULT_MAX_PDF_PAGES
+    api_key: str | None = field(default=None, repr=False)
     api_title: str = "RoleSpring AI Service"
     api_version: str = "1.0.0"
 
@@ -80,6 +81,8 @@ class Settings:
             DEFAULT_MAX_PDF_PAGES,
             minimum=1,
         )
+        raw_api_key = os.getenv("AI_SERVICE_API_KEY", "").strip()
+        api_key = raw_api_key or None
 
         return cls(
             shared_dir=SHARED_DIR,
@@ -89,4 +92,5 @@ class Settings:
             warm_embeddings_on_startup=warm_embeddings,
             max_pdf_bytes=max_pdf_bytes,
             max_pdf_pages=max_pdf_pages,
+            api_key=api_key,
         )

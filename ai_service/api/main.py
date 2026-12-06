@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 from contextlib import asynccontextmanager
 from typing import Any, Literal
 
-from fastapi import Body, FastAPI, File, Query, Request, Response, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Header, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -57,6 +58,49 @@ class JobMatchRequest(BaseModel):
     include_semantic_relations: bool = True
     predict_career: bool = True
     language: str = Field(default="en", min_length=2)
+
+
+class InternalApiKeyError(PermissionError):
+    """Raised when AI_SERVICE_API_KEY is configured and the request key is missing or invalid."""
+
+
+def extract_request_api_key(
+    *,
+    x_api_key: str | None = None,
+    x_ai_service_key: str | None = None,
+    authorization: str | None = None,
+) -> str | None:
+    """Extract an internal service API key from supported request headers."""
+    for candidate in (x_api_key, x_ai_service_key):
+        if candidate and candidate.strip():
+            return candidate.strip()
+    if authorization:
+        scheme, _, token = authorization.strip().partition(" ")
+        if scheme.lower() == "bearer" and token.strip():
+            return token.strip()
+    return None
+
+
+def verify_internal_api_key(
+    expected_key: str | None,
+    *,
+    x_api_key: str | None = None,
+    x_ai_service_key: str | None = None,
+    authorization: str | None = None,
+) -> None:
+    """Validate optional internal API key using constant-time comparison."""
+    if not expected_key:
+        return
+    provided = extract_request_api_key(
+        x_api_key=x_api_key,
+        x_ai_service_key=x_ai_service_key,
+        authorization=authorization,
+    )
+    if not provided or not hmac.compare_digest(
+        provided.encode("utf-8"),
+        expected_key.encode("utf-8"),
+    ):
+        raise InternalApiKeyError("Invalid or missing internal AI service API key.")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -116,6 +160,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
+    @app.exception_handler(InternalApiKeyError)
+    async def handle_unauthorized_error(_: Request, exc: InternalApiKeyError) -> JSONResponse:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": str(exc), "error_code": "unauthorized"},
+        )
+
     @app.exception_handler(ServiceUnavailableError)
     async def handle_unavailable_error(_: Request, exc: ServiceUnavailableError) -> JSONResponse:
         return JSONResponse(
@@ -135,6 +186,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if state is None:
             raise ServiceUnavailableError("AI service state has not been initialized.")
         return state
+
+    def _require_internal_api_key(
+        request: Request,
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        x_ai_service_key: str | None = Header(default=None, alias="X-AI-Service-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> None:
+        state = getattr(request.app.state, "ai", None)
+        expected_key = state.settings.api_key if state is not None else app_settings.api_key
+        verify_internal_api_key(
+            expected_key,
+            x_api_key=x_api_key,
+            x_ai_service_key=x_ai_service_key,
+            authorization=authorization,
+        )
+
+    protected_deps = [Depends(_require_internal_api_key)]
 
     @app.get("/health")
     def health(request: Request) -> dict[str, Any]:
@@ -175,7 +243,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         }
 
-    @app.post("/resume/extract-pdf")
+    @app.post("/resume/extract-pdf", dependencies=protected_deps)
     async def extract_resume_pdf(
         request: Request,
         file: UploadFile = File(...),
@@ -205,7 +273,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_pages=effective_settings.max_pdf_pages,
         )
 
-    @app.post("/nlp/extract-skills")
+    @app.post("/nlp/extract-skills", dependencies=protected_deps)
     def nlp_extract_skills(
         request: Request,
         payload: dict[str, Any] = Body(...),
@@ -213,7 +281,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state = _get_state(request)
         return state.extract_skills(payload)
 
-    @app.post("/nlp/normalize-skills")
+    @app.post("/nlp/normalize-skills", dependencies=protected_deps)
     def nlp_normalize_skills(
         request: Request,
         body: NormalizeSkillsRequest,
@@ -225,7 +293,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_semantic=body.allow_semantic,
         )
 
-    @app.post("/nlp/match-skills")
+    @app.post("/nlp/match-skills", dependencies=protected_deps)
     def nlp_match_skills(
         request: Request,
         response: Response,
@@ -254,7 +322,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             }
         return result
 
-    @app.post("/career/predict")
+    @app.post("/career/predict", dependencies=protected_deps)
     def career_predict(
         request: Request,
         payload: dict[str, Any] = Body(...),
@@ -266,7 +334,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         state = _get_state(request)
         return state.predict_career(payload, model_type=model_type)
 
-    @app.get("/jobs")
+    @app.get("/jobs", dependencies=protected_deps)
     def list_jobs(
         request: Request,
         category: str | None = Query(default=None),
@@ -328,7 +396,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "source": "ai_service/data_pipeline/outputs/jobs_clean.jsonl",
         }
 
-    @app.post("/jobs/match")
+    @app.post("/jobs/match", dependencies=protected_deps)
     def jobs_match(
         request: Request,
         body: JobMatchRequest,

@@ -3,8 +3,241 @@ export interface User {
   name: string;
   email: string;
   targetRole?: string;
+  experienceLevel?: string;
   skills?: string[];
+  learningGoals?: string[];
+  completedGoalsCount?: number;
+  practiceRuns?: number;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface BackendAuthUser {
+  id: string;
+  name: string;
+  email: string;
+  targetRole?: string;
+  experienceLevel?: string;
+  skills?: string[];
+  learningGoals?: string[];
+  completedGoalsCount?: number;
+  practiceRuns?: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AuthRegisterRequest {
+  name: string;
+  email: string;
+  password: string;
+  targetRole?: string;
+  experienceLevel?: string;
+  skills?: string[];
+  learningGoals?: string[];
+  rememberMe?: boolean;
+}
+
+export interface AuthLoginRequest {
+  email: string;
+  password: string;
+  rememberMe?: boolean;
+}
+
+export interface AuthUserResponse {
+  success: boolean;
+  user: BackendAuthUser;
+}
+
+export interface AuthLogoutResponse {
+  success: boolean;
+  message: string;
+}
+
+export interface ProfileUpdateRequest {
+  name?: string;
+  targetRole?: string;
+  experienceLevel?: string;
+  skills?: string[];
+  learningGoals?: string[];
+}
+
+export interface ProfileResponse {
+  success: boolean;
+  profile: BackendAuthUser;
+}
+
+export interface PaginatedResponse<T> {
+  success?: boolean;
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PersistedResumeListItem {
+  id: string;
+  userId: string;
+  targetRole: string;
+  resumePreview: string;
+  resumeCharacterCount: number;
+  pdfFilename: string | null;
+  pdfPageCount: number | null;
+  pdfCharacterCount: number | null;
+  overallScore: number | null;
+  impactScore: number | null;
+  grammarRating: string | null;
+  hasNlpResult: boolean;
+  hasCareerPrediction: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PersistedResumeAnalysis {
+  id: string;
+  userId: string;
+  targetRole: string;
+  resumeText: string;
+  pdfFilename: string | null;
+  pdfPageCount: number | null;
+  pdfCharacterCount: number | null;
+  feedback: ResumeFeedback | null;
+  nlpResult: NlpOutput | null;
+  careerPrediction: CareerPredictionResponse | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveResumeAnalysisRequest {
+  targetRole: string;
+  resumeText: string;
+  pdfFilename?: string | null;
+  pdfPageCount?: number | null;
+  pdfCharacterCount?: number | null;
+  feedback?: ResumeFeedback | null;
+  nlpResult?: NlpOutput | null;
+  careerPrediction?: CareerPredictionResponse | null;
+}
+
+export interface PersistedCareerRoadmap {
+  id: string;
+  userId: string;
+  role: string;
+  overview: string;
+  estimatedTime: string;
+  difficulty: 'Beginner' | 'Intermediate' | 'Advanced' | string;
+  experienceLevel: string;
+  phases: CareerPhase[];
+  checkedActions: Record<string, boolean>;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveCareerRoadmapRequest {
+  role: string;
+  overview: string;
+  estimatedTime: string;
+  difficulty: string;
+  experienceLevel?: string;
+  phases: CareerPhase[];
+  checkedActions?: Record<string, boolean>;
+}
+
+export interface UpdateCareerRoadmapRequest {
+  role?: string;
+  overview?: string;
+  estimatedTime?: string;
+  difficulty?: string;
+  experienceLevel?: string;
+  phases?: CareerPhase[];
+  checkedActions?: Record<string, boolean>;
+}
+
+export interface PersistedInterviewListItem {
+  id: string;
+  userId: string;
+  role: string;
+  currentQuestionIdx: number;
+  sessionActive: boolean;
+  messageCount: number;
+  feedbackCount: number;
+  averageScore: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PersistedInterviewSession {
+  id: string;
+  userId: string;
+  role: string;
+  currentQuestionIdx: number;
+  sessionActive: boolean;
+  messages: InterviewMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SaveInterviewSessionRequest {
+  role: string;
+  currentQuestionIdx?: number;
+  sessionActive?: boolean;
+  messages: InterviewMessage[];
+}
+
+export interface UpdateInterviewSessionRequest {
+  role?: string;
+  currentQuestionIdx?: number;
+  sessionActive?: boolean;
+  messages?: InterviewMessage[];
+}
+
+export interface DashboardSummaryData {
+  profile: BackendAuthUser;
+  resumes: {
+    totalCount: number;
+    latest: {
+      id: string;
+      targetRole: string;
+      pdfFilename: string | null;
+      pdfPageCount: number | null;
+      pdfCharacterCount: number | null;
+      overallScore: number | null;
+      impactScore: number | null;
+      grammarRating: string | null;
+      createdAt: string;
+      updatedAt: string;
+    } | null;
+  };
+  roadmap: {
+    totalCount: number;
+    latest: {
+      id: string;
+      role: string;
+      estimatedTime: string;
+      difficulty: string;
+      experienceLevel: string;
+      phaseCount: number;
+      totalActions: number;
+      completedActions: number;
+      completedPhases: number;
+      progressPercentage: number;
+      createdAt: string;
+      updatedAt: string;
+    } | null;
+  };
+  interviews: {
+    totalSessions: number;
+    activeSessions: number;
+    completedSessions: number;
+    practiceRuns: number;
+    latest: {
+      id: string;
+      role: string;
+      currentQuestionIdx: number;
+      sessionActive: boolean;
+      createdAt: string;
+      updatedAt: string;
+    } | null;
+  };
 }
 
 export interface CareerPhase {

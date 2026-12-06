@@ -8,6 +8,7 @@ export type FetchLike = (input: string | URL, init?: RequestInit) => Promise<Res
 export interface AiClientConfig {
   baseUrl?: string;
   timeoutMs?: number;
+  apiKey?: string;
   fetchImpl?: FetchLike;
 }
 
@@ -38,19 +39,36 @@ export type AiClientResult<T = unknown> = AiClientSuccess<T> | AiClientFailure;
 export const DEFAULT_AI_SERVICE_URL = 'http://127.0.0.1:8000';
 export const DEFAULT_AI_SERVICE_TIMEOUT_MS = 15000;
 export const DEFAULT_MAX_PDF_BYTES = 5 * 1024 * 1024;
+export const VERCEL_MAX_PDF_BYTES = 4 * 1024 * 1024;
+
+export function isVercelRuntime(): boolean {
+  const flag = process.env.VERCEL?.trim().toLowerCase();
+  return flag === '1' || flag === 'true';
+}
+
+export function isProductionRuntime(): boolean {
+  return isVercelRuntime() || process.env.NODE_ENV?.trim().toLowerCase() === 'production';
+}
 
 export function resolveMaxPdfBytes(override?: number): number {
+  const onVercel = isVercelRuntime();
+  const platformDefault = onVercel ? VERCEL_MAX_PDF_BYTES : DEFAULT_MAX_PDF_BYTES;
+
+  let resolved = platformDefault;
   if (typeof override === 'number' && Number.isFinite(override) && override >= 1024) {
-    return Math.trunc(override);
-  }
-  const envRaw = process.env.ROLESPRING_MAX_PDF_BYTES;
-  if (envRaw) {
-    const parsed = Number(envRaw);
-    if (Number.isFinite(parsed) && parsed >= 1024) {
-      return Math.trunc(parsed);
+    resolved = Math.trunc(override);
+  } else {
+    const envRaw = process.env.ROLESPRING_MAX_PDF_BYTES;
+    if (envRaw) {
+      const parsed = Number(envRaw);
+      if (Number.isFinite(parsed) && parsed >= 1024) {
+        resolved = Math.trunc(parsed);
+      }
     }
   }
-  return DEFAULT_MAX_PDF_BYTES;
+
+  // Vercel Serverless Functions cap request payloads at 4.5 MB total; keep headroom for multipart boundaries.
+  return onVercel ? Math.min(resolved, VERCEL_MAX_PDF_BYTES) : resolved;
 }
 
 const FORWARDED_RESPONSE_HEADERS = [
@@ -62,9 +80,24 @@ const SENSITIVE_TEXT_PATTERN =
   /(?:traceback \(most recent call last\)|file "[^"]+"|[a-z]:\\[^\s]+|\/(?:usr|var|home|app|opt|tmp)\/[^\s]+|\.py", line \d+)/i;
 
 function resolveBaseUrl(override?: string): string {
-  const raw = (override ?? process.env.AI_SERVICE_URL ?? DEFAULT_AI_SERVICE_URL).trim();
-  const normalized = (raw || DEFAULT_AI_SERVICE_URL).replace(/\/+$/, '');
-  return normalized;
+  if (override !== undefined) {
+    const trimmed = override.trim();
+    return (trimmed || DEFAULT_AI_SERVICE_URL).replace(/\/+$/, '');
+  }
+  const envUrl = process.env.AI_SERVICE_URL?.trim();
+  if (envUrl) {
+    return envUrl.replace(/\/+$/, '');
+  }
+  // Never fall back to localhost in production/Vercel deployments.
+  if (isProductionRuntime()) {
+    return '';
+  }
+  return DEFAULT_AI_SERVICE_URL;
+}
+
+function resolveApiKey(override?: string): string | undefined {
+  const candidate = (override ?? process.env.AI_SERVICE_API_KEY ?? '').trim();
+  return candidate || undefined;
 }
 
 function resolveTimeoutMs(override?: number): number {
@@ -127,6 +160,7 @@ function extractForwardedHeaders(headers: Headers): Record<string, string> {
 
 export interface AiClient {
   readonly baseUrl: string;
+  readonly isConfigured: boolean;
   readonly timeoutMs: number;
   request<T = unknown>(options: {
     method: 'GET' | 'POST';
@@ -165,6 +199,8 @@ export interface AiClient {
 
 export function createAiClient(config: AiClientConfig = {}): AiClient {
   const baseUrl = resolveBaseUrl(config.baseUrl);
+  const isConfigured = Boolean(baseUrl);
+  const apiKey = resolveApiKey(config.apiKey);
   const defaultTimeoutMs = resolveTimeoutMs(config.timeoutMs);
   const fetchImpl: FetchLike = config.fetchImpl ?? fetch;
 
@@ -277,6 +313,15 @@ export function createAiClient(config: AiClientConfig = {}): AiClient {
     timeoutMs?: number;
   }): Promise<AiClientResult<T>> {
     const effectiveTimeout = resolveTimeoutMs(timeoutMs ?? defaultTimeoutMs);
+    if (!baseUrl) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'AI_SERVICE_UNAVAILABLE',
+        message: 'AI_SERVICE_URL is not configured for the deployed environment.',
+      };
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), effectiveTimeout);
 
@@ -291,6 +336,7 @@ export function createAiClient(config: AiClientConfig = {}): AiClient {
         headers: {
           Accept: 'application/json',
           ...(method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+          ...(apiKey ? { 'X-API-Key': apiKey } : {}),
         },
         ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
       };
@@ -323,6 +369,15 @@ export function createAiClient(config: AiClientConfig = {}): AiClient {
     timeoutMs?: number;
   }): Promise<AiClientResult> {
     const effectiveTimeout = resolveTimeoutMs(input.timeoutMs ?? defaultTimeoutMs);
+    if (!baseUrl) {
+      return {
+        ok: false,
+        status: 503,
+        code: 'AI_SERVICE_UNAVAILABLE',
+        message: 'AI_SERVICE_URL is not configured for the deployed environment.',
+      };
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), effectiveTimeout);
     const url = `${baseUrl}/resume/extract-pdf`;
@@ -342,6 +397,7 @@ export function createAiClient(config: AiClientConfig = {}): AiClient {
         signal: controller.signal,
         headers: {
           Accept: 'application/json',
+          ...(apiKey ? { 'X-API-Key': apiKey } : {}),
         },
         body: formData,
       });
@@ -369,6 +425,7 @@ export function createAiClient(config: AiClientConfig = {}): AiClient {
 
   return {
     baseUrl,
+    isConfigured,
     timeoutMs: defaultTimeoutMs,
     request,
     health: () => request({ method: 'GET', path: '/health', timeoutMs: Math.min(defaultTimeoutMs, 5000) }),

@@ -6,9 +6,94 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import type { Express } from 'express';
-import { createAiClient, DEFAULT_AI_SERVICE_URL } from '../aiClient.ts';
+import {
+  createAiClient,
+  DEFAULT_AI_SERVICE_URL,
+  DEFAULT_MAX_PDF_BYTES,
+  resolveMaxPdfBytes,
+  VERCEL_MAX_PDF_BYTES,
+} from '../aiClient.ts';
 import type { FetchLike } from '../aiClient.ts';
+import { createExpressApp } from '../app.ts';
 import { createAiRouter } from '../aiRoutes.ts';
+import { SESSION_COOKIE_NAME, createRateLimiter } from '../auth.ts';
+import type {
+  AuthStore,
+  AuthenticatedUser,
+  CreateUserWithSessionInput,
+  StoredSessionRecord,
+  StoredUserRecord,
+} from '../auth.ts';
+
+function createTestAuthStore(): AuthStore {
+  const usersByEmail = new Map<string, StoredUserRecord>();
+  const usersById = new Map<string, StoredUserRecord>();
+  const sessions = new Map<string, StoredSessionRecord>();
+  let seq = 0;
+
+  return {
+    async findUserByEmail(email) {
+      return usersByEmail.get(email) ?? null;
+    },
+    async createUserAndSession(input: CreateUserWithSessionInput) {
+      seq += 1;
+      const now = new Date();
+      const user: StoredUserRecord = {
+        id: `usr_ai_${seq}`,
+        name: input.name,
+        email: input.email,
+        passwordHash: input.passwordHash,
+        targetRole: input.targetRole,
+        experienceLevel: input.experienceLevel,
+        skills: [...input.skills],
+        learningGoals: [...input.learningGoals],
+        completedGoalsCount: 0,
+        practiceRuns: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      usersByEmail.set(user.email, user);
+      usersById.set(user.id, user);
+      const sessionId = `ses_ai_${seq}`;
+      sessions.set(input.tokenHash, {
+        id: sessionId,
+        userId: user.id,
+        tokenHash: input.tokenHash,
+        expiresAt: input.expiresAt,
+        createdAt: now,
+        lastSeenAt: now,
+        user,
+      });
+      const { passwordHash: _ph, ...pub } = user;
+      return { user: pub as AuthenticatedUser, sessionId };
+    },
+    async createSession(input) {
+      seq += 1;
+      const user = usersById.get(input.userId)!;
+      const now = new Date();
+      const id = `ses_ai_${seq}`;
+      sessions.set(input.tokenHash, {
+        id,
+        userId: input.userId,
+        tokenHash: input.tokenHash,
+        expiresAt: input.expiresAt,
+        createdAt: now,
+        lastSeenAt: now,
+        user,
+      });
+      return { id };
+    },
+    async findSessionByTokenHash(tokenHash) {
+      return sessions.get(tokenHash) ?? null;
+    },
+    async touchSession() {},
+    async deleteSessionByTokenHash(tokenHash) {
+      sessions.delete(tokenHash);
+    },
+  };
+}
+
+const passThroughTestAuth: express.RequestHandler = (_req, _res, next) => next();
 
 interface CapturedResponse {
   status: number;
@@ -142,7 +227,7 @@ function buildTestExpressApp(fetchImpl: FetchLike, baseUrl = 'http://127.0.0.1:8
     next(err);
   });
   const client = createAiClient({ baseUrl, timeoutMs: 200, fetchImpl });
-  app.use(createAiRouter(client));
+  app.use(createAiRouter(client, { authMiddleware: passThroughTestAuth }));
   return app;
 }
 
@@ -526,7 +611,7 @@ test('Express PDF extraction proxy handles multipart uploads, validation, size l
   const app = express();
   app.use(express.json());
   const client = createAiClient({ baseUrl: 'http://127.0.0.1:8000', timeoutMs: 200, fetchImpl: mockFetch });
-  app.use(createAiRouter(client, { maxPdfBytes: 2048 }));
+  app.use(createAiRouter(client, { maxPdfBytes: 2048, authMiddleware: passThroughTestAuth }));
 
   const samplePdfBytes = Buffer.from('%PDF-1.4\n%Valid sample bytes for testing\n%%EOF', 'utf8');
   const form = new FormData();
@@ -628,10 +713,288 @@ test('Express PDF extraction proxy handles multipart uploads, validation, size l
   assert.match(encRes.body.message, /encrypted or password-protected/i);
 });
 
-test('server.ts preserves existing Gemini routes alongside FastAPI proxy router', () => {
-  const serverSource = readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
-  assert.match(serverSource, /app\.post\(['"]\/api\/ai\/roadmap['"]/);
-  assert.match(serverSource, /app\.post\(['"]\/api\/ai\/resume-analyze['"]/);
-  assert.match(serverSource, /app\.post\(['"]\/api\/ai\/interview['"]/);
-  assert.match(serverSource, /app\.use\(createAiRouter\(aiServiceClient\)\)/);
+function stripComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+}
+
+test('server/app.ts, api/[...route].ts, vercel.json, and server.ts satisfy Vercel + local dev separation', async () => {
+  const appSource = stripComments(readFileSync(path.resolve(process.cwd(), 'server/app.ts'), 'utf8'));
+  const serverSource = stripComments(readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8'));
+  const vercelEntrySource = stripComments(
+    readFileSync(path.resolve(process.cwd(), 'api/[...route].ts'), 'utf8')
+  );
+  const vercelJson = JSON.parse(readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8'));
+
+  // server/app.ts owns routes without Vite or app.listen
+  assert.match(appSource, /app\.post\(\s*['"]\/api\/ai\/roadmap['"]/);
+  assert.match(appSource, /app\.post\(\s*['"]\/api\/ai\/resume-analyze['"]/);
+  assert.match(appSource, /app\.post\(\s*['"]\/api\/ai\/interview['"]/);
+  assert.match(appSource, /createAiRouter\(\s*aiServiceClient/);
+  assert.equal(/\bfrom\s+['"]vite['"]/.test(appSource), false);
+  assert.equal(/\.listen\s*\(/.test(appSource), false);
+
+  // api/[...route].ts exports Express app without Vite or app.listen
+  assert.equal(/\bfrom\s+['"]vite['"]/.test(vercelEntrySource), false);
+  assert.equal(/\.listen\s*\(/.test(vercelEntrySource), false);
+  assert.match(vercelEntrySource, /export default app/);
+
+  // Dynamically import the Vercel entrypoint to verify it exports a callable Express handler with no listener
+  const vercelModule = await import('../../api/[...route].ts');
+  assert.equal(typeof vercelModule.default, 'function');
+  assert.equal(vercelModule.config?.api?.bodyParser, false);
+
+  // server.ts remains the local Vite + app.listen entrypoint using createExpressApp
+  assert.match(serverSource, /createExpressApp/);
+  assert.match(serverSource, /createViteServer/);
+  assert.match(serverSource, /app\.listen\(/);
+
+  // vercel.json builds Vite into dist and excludes /api from SPA index.html fallback
+  assert.equal(vercelJson.outputDirectory, 'dist');
+  assert.match(vercelJson.buildCommand, /\bvite build\b/);
+  assert.equal(Array.isArray(vercelJson.rewrites), true);
+  assert.equal(vercelJson.rewrites[0].destination, '/index.html');
+  assert.match(vercelJson.rewrites[0].source, /api/);
+
+  // Verify createExpressApp enforces auth on AI/jobs routes while keeping /api/ai/health public
+  const authStore = createTestAuthStore();
+  const app = createExpressApp({
+    authStore,
+    geminiApiKey: 'MY_GEMINI_API_KEY',
+    aiClient: createAiClient({
+      baseUrl: 'http://ai.example.test',
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ status: 'ok', job_catalog: { record_count: 906 } }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    }),
+  });
+
+  const regRes = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/register',
+    body: {
+      name: 'AI Tester',
+      email: 'ai-tester@example.com',
+      password: 'AiPassword!123',
+    },
+  });
+  assert.equal(regRes.status, 201);
+  const cookiePair = String(regRes.headers['set-cookie']).split(';')[0];
+  assert.ok(cookiePair.startsWith(`${SESSION_COOKIE_NAME}=`));
+
+  const roadmapRes = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/ai/roadmap',
+    headers: { cookie: cookiePair },
+    body: { role: 'Software Engineer', currentSkills: ['Python'], experienceLevel: 'Beginner' },
+  });
+  assert.equal(roadmapRes.status, 400);
+  assert.match(roadmapRes.body.message, /GEMINI_API_KEY not configured/);
+
+  const healthRes = await dispatchExpress(app, { method: 'GET', url: '/api/ai/health' });
+  assert.equal(healthRes.status, 200);
+  assert.equal(healthRes.body.status, 'ok');
+});
+
+test('AI and jobs endpoints require authentication, validate sizes, block cross-origin CSRF, and enforce rate limits', async () => {
+  const authStore = createTestAuthStore();
+  const app = createExpressApp({
+    authStore,
+    geminiApiKey: 'MY_GEMINI_API_KEY',
+    aiClient: createAiClient({
+      baseUrl: 'http://ai.example.test',
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.endsWith('/health')) {
+          return new Response(JSON.stringify({ status: 'ok' }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ total: 0, limit: 20, offset: 0, jobs: [] }), {
+          status: 200,
+        });
+      },
+    }),
+    geminiRateLimiter: createRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 3,
+      keyPrefix: 'test_gemini_rl',
+    }),
+    aiRateLimiter: createRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 2,
+      keyPrefix: 'test_ai_rl',
+    }),
+    jobsRateLimiter: createRateLimiter({
+      windowMs: 60_000,
+      maxRequests: 2,
+      keyPrefix: 'test_jobs_rl',
+    }),
+  });
+
+  // 1. All user-facing AI and jobs routes must reject unauthenticated calls with 401
+  const protectedEndpoints: Array<{ method: 'GET' | 'POST'; url: string; body?: unknown }> = [
+    { method: 'POST', url: '/api/ai/roadmap', body: { role: 'Software Engineer' } },
+    { method: 'POST', url: '/api/ai/resume-analyze', body: { resumeText: 'abc', targetRole: 'SE' } },
+    { method: 'POST', url: '/api/ai/interview', body: { role: 'SE', question: 'Q', answer: 'A' } },
+    { method: 'POST', url: '/api/ai/nlp/extract-skills', body: { text: 'Python' } },
+    { method: 'POST', url: '/api/ai/nlp/normalize-skills', body: { skills: ['Python'] } },
+    {
+      method: 'POST',
+      url: '/api/ai/nlp/match-skills',
+      body: { candidate_skills: ['Python'], required_skills: ['Python'] },
+    },
+    { method: 'POST', url: '/api/ai/career/predict', body: { text: 'Python' } },
+    { method: 'POST', url: '/api/ai/resume/extract-pdf', rawBody: '' } as any,
+    { method: 'GET', url: '/api/jobs' },
+    { method: 'POST', url: '/api/jobs/match', body: { candidate_skills: ['Python'] } },
+  ];
+
+  for (const ep of protectedEndpoints) {
+    const res = await dispatchExpress(app, ep);
+    assert.equal(res.status, 401, `${ep.method} ${ep.url} must return 401 without session`);
+  }
+
+  // Public health endpoint stays accessible without auth
+  const pubHealth = await dispatchExpress(app, { method: 'GET', url: '/api/ai/health' });
+  assert.equal(pubHealth.status, 200);
+
+  // Register and obtain session cookie
+  const reg = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/register',
+    body: { name: 'Auth AI User', email: 'ai-auth@example.com', password: 'StrongPassword!1' },
+  });
+  assert.equal(reg.status, 201);
+  const cookie = String(reg.headers['set-cookie']).split(';')[0];
+
+  // Cross-origin CSRF blocked on AI POST endpoints
+  const csrf = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/ai/roadmap',
+    headers: { host: 'rolespring.vercel.app', origin: 'https://evil.example', cookie },
+    body: { role: 'Software Engineer' },
+  });
+  assert.equal(csrf.status, 403);
+  assert.equal(csrf.body.code, 'FORBIDDEN_ORIGIN');
+
+  // Oversized text rejected cleanly with 413
+  const bigResume = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/ai/resume-analyze',
+    headers: { cookie },
+    body: { resumeText: 'X'.repeat(100_005), targetRole: 'Software Engineer' },
+  });
+  assert.equal(bigResume.status, 413);
+  assert.equal(bigResume.body.code, 'PAYLOAD_TOO_LARGE');
+
+  // Gemini rate limit triggers 429 after threshold (count 1 and 2 hit fallback 400; 3rd -> 429)
+  for (let i = 0; i < 2; i++) {
+    const r = await dispatchExpress(app, {
+      method: 'POST',
+      url: '/api/ai/roadmap',
+      headers: { cookie },
+      body: { role: 'Software Engineer' },
+    });
+    assert.equal(r.status, 400);
+  }
+  const geminiLimited = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/ai/roadmap',
+    headers: { cookie },
+    body: { role: 'Software Engineer' },
+  });
+  assert.equal(geminiLimited.status, 429);
+  assert.equal(geminiLimited.body.code, 'RATE_LIMITED');
+  assert.ok(geminiLimited.headers['retry-after']);
+
+  // FastAPI AI rate limit triggers 429 after threshold
+  for (let i = 0; i < 2; i++) {
+    const r = await dispatchExpress(app, {
+      method: 'POST',
+      url: '/api/jobs/match',
+      headers: { cookie },
+      body: { candidate_skills: ['Python'] },
+    });
+    assert.equal(r.status, 200);
+  }
+  const aiLimited = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/jobs/match',
+    headers: { cookie },
+    body: { candidate_skills: ['Python'] },
+  });
+  assert.equal(aiLimited.status, 429);
+  assert.equal(aiLimited.body.code, 'RATE_LIMITED');
+});
+
+test('Vercel runtime caps PDF upload size at 4 MB while preserving 5 MB locally, avoids localhost AI fallback in production, and forwards optional AI_SERVICE_API_KEY', async () => {
+  const origVercel = process.env.VERCEL;
+  const origNodeEnv = process.env.NODE_ENV;
+  const origAiUrl = process.env.AI_SERVICE_URL;
+  const origMaxPdf = process.env.ROLESPRING_MAX_PDF_BYTES;
+  const origApiKey = process.env.AI_SERVICE_API_KEY;
+
+  try {
+    delete process.env.VERCEL;
+    delete process.env.ROLESPRING_MAX_PDF_BYTES;
+    assert.equal(resolveMaxPdfBytes(), DEFAULT_MAX_PDF_BYTES);
+
+    process.env.VERCEL = '1';
+    assert.equal(resolveMaxPdfBytes(), VERCEL_MAX_PDF_BYTES);
+    process.env.ROLESPRING_MAX_PDF_BYTES = String(6 * 1024 * 1024);
+    assert.equal(resolveMaxPdfBytes(), VERCEL_MAX_PDF_BYTES);
+
+    // Production without AI_SERVICE_URL must NOT fall back to localhost
+    delete process.env.AI_SERVICE_URL;
+    process.env.NODE_ENV = 'production';
+    let fetchCalled = false;
+    const unconfiguredClient = createAiClient({
+      fetchImpl: async () => {
+        fetchCalled = true;
+        return new Response('{}');
+      },
+    });
+    assert.equal(unconfiguredClient.isConfigured, false);
+    assert.equal(unconfiguredClient.baseUrl, '');
+    const unconfRes = await unconfiguredClient.health();
+    assert.equal(unconfRes.ok, false);
+    if (!unconfRes.ok) {
+      assert.equal(unconfRes.status, 503);
+      assert.equal(unconfRes.code, 'AI_SERVICE_UNAVAILABLE');
+    }
+    assert.equal(fetchCalled, false);
+
+    // Production with AI_SERVICE_URL + AI_SERVICE_API_KEY uses configured URL & sends X-API-Key
+    process.env.AI_SERVICE_URL = 'https://ai.internal.example/';
+    process.env.AI_SERVICE_API_KEY = 'internal-test-secret';
+    const seenHeaders: Array<{ url: string; apiKey: string | null }> = [];
+    const configuredClient = createAiClient({
+      fetchImpl: async (input, init) => {
+        const headers = new Headers(init?.headers);
+        seenHeaders.push({ url: String(input), apiKey: headers.get('x-api-key') });
+        return new Response(JSON.stringify({ status: 'ok' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    assert.equal(configuredClient.isConfigured, true);
+    assert.equal(configuredClient.baseUrl, 'https://ai.internal.example');
+    const okRes = await configuredClient.health();
+    assert.equal(okRes.ok, true);
+    assert.deepEqual(seenHeaders, [
+      { url: 'https://ai.internal.example/health', apiKey: 'internal-test-secret' },
+    ]);
+  } finally {
+    if (origVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = origVercel;
+    if (origNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = origNodeEnv;
+    if (origAiUrl === undefined) delete process.env.AI_SERVICE_URL;
+    else process.env.AI_SERVICE_URL = origAiUrl;
+    if (origMaxPdf === undefined) delete process.env.ROLESPRING_MAX_PDF_BYTES;
+    else process.env.ROLESPRING_MAX_PDF_BYTES = origMaxPdf;
+    if (origApiKey === undefined) delete process.env.AI_SERVICE_API_KEY;
+    else process.env.AI_SERVICE_API_KEY = origApiKey;
+  }
 });

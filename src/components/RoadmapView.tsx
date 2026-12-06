@@ -1,9 +1,15 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { apiClient, ApiClientError } from '../api/client';
+import {
+  formatPersistenceError,
+  isUnauthorizedError,
+  persistRoadmapCheckedActions,
+} from '../api/persistenceSync';
 import type {
   CareerPredictionResponse,
   CareerRoadmap,
   NlpOutput,
+  PersistedCareerRoadmap,
   User,
 } from '../types';
 import { DEFAULT_SKILL_LABELS, mergeLearningGoals } from './jobExplorerUtils';
@@ -31,6 +37,9 @@ import {
   Cpu,
   X,
   Info,
+  History,
+  AlertCircle,
+  CloudCheck,
 } from 'lucide-react';
 
 interface RoadmapViewProps {
@@ -39,6 +48,8 @@ interface RoadmapViewProps {
   setTargetRole: (role: string) => void;
   skills: string[];
   setSkills: (skills: string[] | ((prev: string[]) => string[])) => void;
+  initialExperienceLevel?: string;
+  onExperienceLevelChange?: (level: string) => void;
   learningGoals?: string[];
   onAddLearningGoals?: (targetSkills: string[]) => void;
   onMarkSkillAcquired?: (skillName: string) => void;
@@ -46,6 +57,8 @@ interface RoadmapViewProps {
   resumeNlpResult?: NlpOutput | null;
   careerPrediction?: CareerPredictionResponse | null;
   onCompletedTasksChange?: (count: number) => void;
+  onRoadmapChanged?: () => void;
+  onUnauthorized?: () => void;
 }
 
 export default function RoadmapView({ 
@@ -54,20 +67,42 @@ export default function RoadmapView({
   setTargetRole, 
   skills, 
   setSkills,
+  initialExperienceLevel,
+  onExperienceLevelChange,
   learningGoals = [],
   onAddLearningGoals,
   onMarkSkillAcquired,
   onRemoveLearningGoal,
   resumeNlpResult = null,
   careerPrediction = null,
-  onCompletedTasksChange 
+  onCompletedTasksChange,
+  onRoadmapChanged,
+  onUnauthorized,
 }: RoadmapViewProps) {
   const [newSkill, setNewSkill] = useState('');
-  const [experience, setExperience] = useState('Beginner');
+  const [experience, setExperience] = useState(
+    initialExperienceLevel || user.experienceLevel || 'Beginner'
+  );
   const [roadmap, setRoadmap] = useState<CareerRoadmap | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [checkedActions, setCheckedActions] = useState<Record<string, boolean>>({});
+
+  // Persisted roadmap history & save states
+  const [savedRoadmaps, setSavedRoadmaps] = useState<PersistedCareerRoadmap[]>([]);
+  const [savedRoadmapsLoading, setSavedRoadmapsLoading] = useState(false);
+  const [activeRoadmapId, setActiveRoadmapId] = useState<string | null>(null);
+  const [savingRoadmap, setSavingRoadmap] = useState(false);
+  const [roadmapSaveNotice, setRoadmapSaveNotice] = useState('');
+  const [roadmapSaveError, setRoadmapSaveError] = useState('');
+  const [pendingCheckedRetry, setPendingCheckedRetry] = useState<{
+    roadmapId: string;
+    checkedActions: Record<string, boolean>;
+  } | null>(null);
+
+  const isMountedRef = useRef(true);
+  const checkedSaveSeqRef = useRef(0);
+  const fallbackTimerRef = useRef<number | null>(null);
 
   // Progressive enhancement: market-gap intelligence from Python AI job matcher
   const [marketGaps, setMarketGaps] = useState<MarketSkillGapItem[]>([]);
@@ -75,6 +110,72 @@ export default function RoadmapView({
   const [canonicalSkills, setCanonicalSkills] = useState<string[]>([]);
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketNote, setMarketNote] = useState('');
+
+  const applyPersistedRoadmap = useCallback((record: PersistedCareerRoadmap) => {
+    setActiveRoadmapId(record.id);
+    setRoadmap({
+      role: record.role,
+      overview: record.overview,
+      estimatedTime: record.estimatedTime,
+      difficulty:
+        record.difficulty === 'Beginner' ||
+        record.difficulty === 'Intermediate' ||
+        record.difficulty === 'Advanced'
+          ? record.difficulty
+          : 'Beginner',
+      phases: record.phases,
+    });
+    setCheckedActions(record.checkedActions ?? {});
+    if (record.experienceLevel) {
+      setExperience(record.experienceLevel);
+    }
+    setRoadmapSaveError('');
+    setPendingCheckedRetry(null);
+  }, []);
+
+  const loadSavedRoadmaps = useCallback(
+    async (signal?: AbortSignal) => {
+      setSavedRoadmapsLoading(true);
+      try {
+        const res = await apiClient.listRoadmaps({ limit: 20, offset: 0 }, signal);
+        if (signal?.aborted || !isMountedRef.current) return;
+        setSavedRoadmaps(res.items);
+        if (res.items.length > 0 && !activeRoadmapId) {
+          applyPersistedRoadmap(res.items[0]);
+          setRoadmapSaveNotice('Restored saved roadmap');
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError' || signal?.aborted) return;
+        if (isUnauthorizedError(err)) {
+          onUnauthorized?.();
+          return;
+        }
+        setRoadmapSaveError(
+          formatPersistenceError(err, 'Unable to load saved roadmaps right now.')
+        );
+      } finally {
+        if (!signal?.aborted && isMountedRef.current) {
+          setSavedRoadmapsLoading(false);
+        }
+      }
+    },
+    [activeRoadmapId, applyPersistedRoadmap, onUnauthorized]
+  );
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const controller = new AbortController();
+    void loadSavedRoadmaps(controller.signal);
+    return () => {
+      isMountedRef.current = false;
+      controller.abort();
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+      }
+    };
+    // Run once on mount (React StrictMode aborts first invocation cleanly).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleAddSkill = () => {
     if (newSkill.trim() && !skills.includes(newSkill.trim())) {
@@ -87,19 +188,15 @@ export default function RoadmapView({
     setSkills(prev => prev.filter((_, i) => i !== index));
   };
 
-  // Keep parent completed count in sync
+  // Keep parent completed count in sync once a roadmap is loaded
   useEffect(() => {
-    if (onCompletedTasksChange) {
+    if (onCompletedTasksChange && roadmap) {
       let count = 0;
-      if (roadmap) {
-        roadmap.phases.forEach((_, pIdx) => {
-          _.actionItems.forEach((_, aIdx) => {
-            if (checkedActions[`${pIdx}-${aIdx}`]) count++;
-          });
+      roadmap.phases.forEach((_, pIdx) => {
+        _.actionItems.forEach((_, aIdx) => {
+          if (checkedActions[`${pIdx}-${aIdx}`]) count++;
         });
-      } else {
-        count = 3; // default initial layout representation
-      }
+      });
       onCompletedTasksChange(count);
     }
   }, [checkedActions, roadmap, onCompletedTasksChange]);
@@ -184,10 +281,49 @@ export default function RoadmapView({
     }
   };
 
+  const saveGeneratedRoadmap = async (generated: CareerRoadmap, expLevel: string) => {
+    setSavingRoadmap(true);
+    setRoadmapSaveError('');
+    setRoadmapSaveNotice('');
+    try {
+      const saved = await apiClient.createRoadmap({
+        role: generated.role,
+        overview: generated.overview,
+        estimatedTime: generated.estimatedTime,
+        difficulty: generated.difficulty,
+        experienceLevel: expLevel,
+        phases: generated.phases,
+        checkedActions: {},
+      });
+      if (!isMountedRef.current) return;
+      setActiveRoadmapId(saved.id);
+      setSavedRoadmaps((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+      setRoadmapSaveNotice('Roadmap saved to your account');
+      onRoadmapChanged?.();
+    } catch (err) {
+      if (!isMountedRef.current) return;
+      if (isUnauthorizedError(err)) {
+        onUnauthorized?.();
+        return;
+      }
+      setRoadmapSaveError(
+        formatPersistenceError(err, 'Generated roadmap could not be saved right now.')
+      );
+    } finally {
+      if (isMountedRef.current) {
+        setSavingRoadmap(false);
+      }
+    }
+  };
+
   const handleGenerateRoadmap = async () => {
     setLoading(true);
     setError('');
     setRoadmap(null);
+    setActiveRoadmapId(null);
+    setCheckedActions({});
+    setRoadmapSaveNotice('');
+    setRoadmapSaveError('');
 
     const marketMissingSkills = marketGaps.map((g) => g.displayName);
     const payload = buildGenerateRoadmapPayload({
@@ -202,13 +338,19 @@ export default function RoadmapView({
 
     try {
       const data = await apiClient.generateRoadmap(payload);
+      if (!isMountedRef.current) return;
       setRoadmap(data.roadmap);
+      void saveGeneratedRoadmap(data.roadmap, experience);
     } catch (err: any) {
       console.error(err);
       setError('Could not connect to Gemini API. Utilizing Anshu CareerAI Offline Roadmap Engine...');
 
       // Fallback tailored to possessed skills, active learningGoals, and market gaps
-      setTimeout(() => {
+      if (fallbackTimerRef.current !== null) {
+        window.clearTimeout(fallbackTimerRef.current);
+      }
+      fallbackTimerRef.current = window.setTimeout(() => {
+        if (!isMountedRef.current) return;
         const fallback = buildOfflineFallbackRoadmap({
           role: targetRole,
           currentSkills: skills,
@@ -217,18 +359,106 @@ export default function RoadmapView({
           marketMissingSkills,
         });
         setRoadmap(fallback);
+        void saveGeneratedRoadmap(fallback, experience);
       }, 1000);
     } finally {
-      setLoading(false);
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
+    }
+  };
+
+  const persistCheckedUpdate = async (
+    roadmapId: string,
+    nextChecked: Record<string, boolean>
+  ) => {
+    checkedSaveSeqRef.current += 1;
+    const seq = checkedSaveSeqRef.current;
+    setSavingRoadmap(true);
+    setRoadmapSaveError('');
+    setPendingCheckedRetry({ roadmapId, checkedActions: nextChecked });
+
+    const res = await persistRoadmapCheckedActions(roadmapId, nextChecked, apiClient);
+    if (!isMountedRef.current) return;
+
+    if (!res.ok) {
+      if (res.unauthorized) {
+        onUnauthorized?.();
+        return;
+      }
+      if (seq === checkedSaveSeqRef.current) {
+        setRoadmapSaveError(res.errorMessage || 'Unable to save checklist progress.');
+        setSavingRoadmap(false);
+      }
+      return;
+    }
+
+    if (seq === checkedSaveSeqRef.current) {
+      setPendingCheckedRetry(null);
+      setRoadmapSaveNotice('Progress saved');
+      if (res.roadmap) {
+        setSavedRoadmaps((prev) =>
+          prev.map((item) => (item.id === res.roadmap!.id ? res.roadmap! : item))
+        );
+      }
+      setSavingRoadmap(false);
+      onRoadmapChanged?.();
     }
   };
 
   const toggleAction = (phaseIdx: number, actionIdx: number) => {
     const key = `${phaseIdx}-${actionIdx}`;
-    setCheckedActions(prev => ({
-      ...prev,
-      [key]: !prev[key]
-    }));
+    const nextChecked = {
+      ...checkedActions,
+      [key]: !checkedActions[key],
+    };
+    setCheckedActions(nextChecked);
+    if (activeRoadmapId) {
+      void persistCheckedUpdate(activeRoadmapId, nextChecked);
+    }
+  };
+
+  const handleLoadSavedRoadmap = async (id: string) => {
+    setRoadmapSaveError('');
+    try {
+      const fetched = await apiClient.getRoadmap(id);
+      if (!isMountedRef.current) return;
+      applyPersistedRoadmap(fetched);
+      setRoadmapSaveNotice('Loaded saved roadmap');
+    } catch (err) {
+      if (isUnauthorizedError(err)) {
+        onUnauthorized?.();
+        return;
+      }
+      setRoadmapSaveError(formatPersistenceError(err, 'Unable to load selected roadmap.'));
+    }
+  };
+
+  const handleDeleteSavedRoadmap = async (id: string) => {
+    setRoadmapSaveError('');
+    try {
+      await apiClient.deleteRoadmap(id);
+      if (!isMountedRef.current) return;
+      const remaining = savedRoadmaps.filter((item) => item.id !== id);
+      setSavedRoadmaps(remaining);
+      if (activeRoadmapId === id) {
+        if (remaining.length > 0) {
+          applyPersistedRoadmap(remaining[0]);
+        } else {
+          setActiveRoadmapId(null);
+          setRoadmap(null);
+          setCheckedActions({});
+          onCompletedTasksChange?.(0);
+        }
+      }
+      onRoadmapChanged?.();
+    } catch (err) {
+      if (isUnauthorizedError(err)) {
+        onUnauthorized?.();
+        return;
+      }
+      setRoadmapSaveError(formatPersistenceError(err, 'Unable to delete roadmap.'));
+    }
   };
 
   const getCompletedCount = () => {
@@ -281,7 +511,11 @@ export default function RoadmapView({
             <select
               id="experience-select"
               value={experience}
-              onChange={(e) => setExperience(e.target.value)}
+              onChange={(e) => {
+                const nextLevel = e.target.value;
+                setExperience(nextLevel);
+                onExperienceLevelChange?.(nextLevel);
+              }}
               className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500 outline-none text-sm text-slate-700 bg-slate-50/50 cursor-pointer"
             >
               <option value="Beginner">Beginner (Zero Knowledge)</option>
@@ -477,7 +711,95 @@ export default function RoadmapView({
             </>
           )}
         </button>
+
+        {(savingRoadmap || roadmapSaveNotice || roadmapSaveError) && (
+          <div className="pt-1">
+            {savingRoadmap && (
+              <p className="text-xs text-slate-500 flex items-center gap-1.5 font-medium">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-500" />
+                <span>Saving roadmap progress...</span>
+              </p>
+            )}
+            {!savingRoadmap && roadmapSaveNotice && !roadmapSaveError && (
+              <p className="text-xs text-emerald-700 flex items-center gap-1.5 font-medium">
+                <CloudCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{roadmapSaveNotice}</span>
+              </p>
+            )}
+            {roadmapSaveError && (
+              <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between gap-2 text-xs text-rose-700 font-semibold">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{roadmapSaveError}</span>
+                </div>
+                {pendingCheckedRetry && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void persistCheckedUpdate(
+                        pendingCheckedRetry.roadmapId,
+                        pendingCheckedRetry.checkedActions
+                      )
+                    }
+                    className="px-2.5 py-1 bg-rose-600 text-white rounded-lg text-[10px] font-bold cursor-pointer shrink-0"
+                  >
+                    Retry Save
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Saved Roadmaps History */}
+      {(savedRoadmapsLoading || savedRoadmaps.length > 0) && (
+        <div className="p-5 bg-white rounded-2xl border border-slate-100 shadow-sm space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+              <History className="w-4 h-4 text-indigo-500" />
+              <span>Saved Roadmaps ({savedRoadmaps.length})</span>
+            </h4>
+            {savedRoadmapsLoading && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />}
+          </div>
+          {savedRoadmaps.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {savedRoadmaps.slice(0, 6).map((item) => {
+                const isActive = item.id === activeRoadmapId;
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-xs ${
+                      isActive
+                        ? 'bg-indigo-50/50 border-indigo-200'
+                        : 'bg-slate-50/50 border-slate-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadSavedRoadmap(item.id)}
+                      className="text-left min-w-0 flex-1 cursor-pointer space-y-0.5"
+                    >
+                      <div className="font-bold text-slate-800 truncate">{item.role}</div>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {item.difficulty} · {item.estimatedTime} · {new Date(item.createdAt).toLocaleDateString()}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteSavedRoadmap(item.id)}
+                      aria-label={`Delete saved roadmap for ${item.role}`}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="p-3 bg-indigo-50 border border-indigo-100 text-indigo-700 rounded-xl text-xs font-medium text-center">

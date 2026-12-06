@@ -1,21 +1,12 @@
 import { useState, useEffect, useRef, FormEvent } from 'react';
 import { ShieldAlert, CheckCircle2, Loader2 } from 'lucide-react';
 import { User as UserType } from '../types';
+import { submitAuthForm } from '../api/authSession';
 import '../styles/loginPage.css';
 
 interface LoginFormProps {
   onLoginSuccess: (user: UserType) => void;
 }
-
-const USERS_KEY = 'anshu_careerai_users';
-
-const preconfiguredUser = {
-  name: 'Anshu Namwal',
-  email: 'anshu@careerai.dev',
-  password: 'anshu123',
-  targetRole: 'AI / ML Engineer',
-  skills: ['React', 'TypeScript', 'Node.js', 'AWS', 'Communication'],
-};
 
 interface FeatureItem {
   id: string;
@@ -142,71 +133,36 @@ export default function LoginForm({ onLoginSuccess }: LoginFormProps) {
     setSuccessMsg('');
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
-
-    if (!email || !password) {
-      setError('Please fill in all mandatory fields');
-      return;
-    }
-
-    if (!isLogin && !name) {
-      setError('Please specify your name');
-      return;
-    }
-
     setIsLoading(true);
 
-    // Preserved demo auth logic stored in browser localStorage.
-    setTimeout(() => {
-      try {
-        const usersStr = localStorage.getItem(USERS_KEY);
-        const users: any[] = usersStr ? JSON.parse(usersStr) : [preconfiguredUser];
+    try {
+      const result = await submitAuthForm({
+        isLogin,
+        name,
+        email,
+        password,
+        targetRole,
+        rememberMe,
+      });
 
-        if (isLogin) {
-          const userObj = users.find((u) => u.email === email && u.password === password);
-          if (!userObj) {
-            setError('Invalid email or password');
-            setIsLoading(false);
-            return;
-          }
-          setSuccessMsg('Welcome back!');
-          setTimeout(() => {
-            const { password: _pw, ...publicUser } = userObj;
-            onLoginSuccess(publicUser as UserType);
-          }, 500);
-        } else {
-          const exists = users.find((u) => u.email === email);
-          if (exists) {
-            setError('An account with this email already exists');
-            setIsLoading(false);
-            return;
-          }
-
-          const newUser = {
-            name,
-            email,
-            password,
-            targetRole,
-            skills: ['Communication', 'Problem Solving', 'Adaptability'],
-          };
-          users.push(newUser);
-          localStorage.setItem(USERS_KEY, JSON.stringify(users));
-
-          setSuccessMsg('Account registered successfully! Logging you in...');
-          setTimeout(() => {
-            const { password: _pw, ...publicUser } = newUser;
-            onLoginSuccess(publicUser as UserType);
-          }, 700);
-        }
-      } catch (err) {
-        console.error(err);
-        setError('Something went wrong. Please try again.');
-        setIsLoading(false);
+      if (!result.ok || !result.user) {
+        setError(result.errorMessage || 'Authentication failed. Please try again.');
+        return;
       }
-    }, 500);
+
+      setSuccessMsg(result.successMessage || 'Signed in successfully!');
+      setPassword('');
+      onLoginSuccess(result.user);
+    } catch (err) {
+      console.error(err);
+      setError('Something went wrong. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleUnsupportedAction = (message: string) => {
@@ -479,7 +435,7 @@ export default function LoginForm({ onLoginSuccess }: LoginFormProps) {
                   className="forgot-link"
                   onClick={() =>
                     handleUnsupportedAction(
-                      'Local demo auth uses email & password (demo: anshu@careerai.dev / anshu123).'
+                      'Password recovery via email is not enabled yet. Please contact support or create a new account.'
                     )
                   }
                 >
@@ -517,7 +473,7 @@ export default function LoginForm({ onLoginSuccess }: LoginFormProps) {
               aria-label="Continue with Google"
               onClick={() =>
                 handleUnsupportedAction(
-                  'Social SSO is not configured for local demo auth; please sign in with email and password.'
+                  'Social SSO is not configured; please sign in with email and password.'
                 )
               }
             >
@@ -529,7 +485,7 @@ export default function LoginForm({ onLoginSuccess }: LoginFormProps) {
               aria-label="Continue with Apple"
               onClick={() =>
                 handleUnsupportedAction(
-                  'Social SSO is not configured for local demo auth; please sign in with email and password.'
+                  'Social SSO is not configured; please sign in with email and password.'
                 )
               }
             >
@@ -541,7 +497,7 @@ export default function LoginForm({ onLoginSuccess }: LoginFormProps) {
               aria-label="Continue with GitHub"
               onClick={() =>
                 handleUnsupportedAction(
-                  'Social SSO is not configured for local demo auth; please sign in with email and password.'
+                  'Social SSO is not configured; please sign in with email and password.'
                 )
               }
             >
