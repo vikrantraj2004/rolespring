@@ -717,11 +717,11 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 }
 
-test('server/app.ts, api/[...route].ts, vercel.json, and server.ts satisfy Vercel + local dev separation', async () => {
+test('server/app.ts, api/index.ts, vercel.json, and server.ts satisfy Vercel + local dev separation', async () => {
   const appSource = stripComments(readFileSync(path.resolve(process.cwd(), 'server/app.ts'), 'utf8'));
   const serverSource = stripComments(readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8'));
   const vercelEntrySource = stripComments(
-    readFileSync(path.resolve(process.cwd(), 'api/[...route].ts'), 'utf8')
+    readFileSync(path.resolve(process.cwd(), 'api/index.ts'), 'utf8')
   );
   const vercelJson = JSON.parse(readFileSync(path.resolve(process.cwd(), 'vercel.json'), 'utf8'));
 
@@ -733,27 +733,83 @@ test('server/app.ts, api/[...route].ts, vercel.json, and server.ts satisfy Verce
   assert.equal(/\bfrom\s+['"]vite['"]/.test(appSource), false);
   assert.equal(/\.listen\s*\(/.test(appSource), false);
 
-  // api/[...route].ts exports Express app without Vite or app.listen
+  // api/index.ts exports Express handler without Vite or app.listen
   assert.equal(/\bfrom\s+['"]vite['"]/.test(vercelEntrySource), false);
   assert.equal(/\.listen\s*\(/.test(vercelEntrySource), false);
-  assert.match(vercelEntrySource, /export default app/);
+  assert.match(vercelEntrySource, /export default function handler/);
 
-  // Dynamically import the Vercel entrypoint to verify it exports a callable Express handler with no listener
-  const vercelModule = await import('../../api/[...route].ts');
+  // Dynamically import the Vercel entrypoint to verify it exports a callable handler with raw body intact
+  const vercelModule = await import('../../api/index.ts');
   assert.equal(typeof vercelModule.default, 'function');
   assert.equal(vercelModule.config?.api?.bodyParser, false);
+  assert.equal(
+    vercelModule.normalizeVercelApiRequestUrl('/api/index?__vercel_path=auth/register'),
+    '/api/auth/register'
+  );
+  assert.equal(
+    vercelModule.normalizeVercelApiRequestUrl('/api/index?__vercel_path=auth/me'),
+    '/api/auth/me'
+  );
+  assert.equal(
+    vercelModule.normalizeVercelApiRequestUrl(
+      '/api/index?__vercel_path=jobs&category=ai_ml_engineer&limit=5'
+    ),
+    '/api/jobs?category=ai_ml_engineer&limit=5'
+  );
+  assert.equal(
+    vercelModule.normalizeVercelApiRequestUrl('/api/auth/me?__vercel_path=auth/me'),
+    '/api/auth/me'
+  );
+  assert.equal(vercelModule.normalizeVercelApiRequestUrl('/api/auth/me'), '/api/auth/me');
+
+  // Simulated Vercel-rewritten requests reach Express auth routes with method, path, headers, and body intact
+  const rewrittenMeRes = await dispatchExpress(vercelModule.default as unknown as Express, {
+    method: 'GET',
+    url: '/api/index?__vercel_path=auth/me',
+  });
+  assert.equal(rewrittenMeRes.status, 401);
+  assert.equal(rewrittenMeRes.body.code, 'UNAUTHORIZED');
+  assert.equal(rewrittenMeRes.body.message, 'Authentication required.');
+
+  const rewrittenRegisterValidationRes = await dispatchExpress(
+    vercelModule.default as unknown as Express,
+    {
+      method: 'POST',
+      url: '/api/index?__vercel_path=auth/register',
+      body: { name: 'Bad', email: 'not-an-email', password: 'short' },
+    }
+  );
+  assert.equal(rewrittenRegisterValidationRes.status, 400);
+  assert.equal(rewrittenRegisterValidationRes.body.code, 'VALIDATION_ERROR');
+  assert.match(rewrittenRegisterValidationRes.body.message, /valid email/i);
+
+  const rewrittenCsrfBlockedRes = await dispatchExpress(
+    vercelModule.default as unknown as Express,
+    {
+      method: 'POST',
+      url: '/api/index?__vercel_path=auth/register',
+      headers: {
+        origin: 'https://evil.example',
+        host: 'rolespring.vercel.app',
+      },
+      body: { name: 'Test', email: 'test@example.com', password: 'StrongPassword!123' },
+    }
+  );
+  assert.equal(rewrittenCsrfBlockedRes.status, 403);
 
   // server.ts remains the local Vite + app.listen entrypoint using createExpressApp
   assert.match(serverSource, /createExpressApp/);
   assert.match(serverSource, /createViteServer/);
   assert.match(serverSource, /app\.listen\(/);
 
-  // vercel.json builds Vite into dist and excludes /api from SPA index.html fallback
+  // vercel.json builds Vite into dist, rewrites /api/* to /api/index, and keeps SPA fallback for non-API paths
   assert.equal(vercelJson.outputDirectory, 'dist');
   assert.match(vercelJson.buildCommand, /\bvite build\b/);
   assert.equal(Array.isArray(vercelJson.rewrites), true);
-  assert.equal(vercelJson.rewrites[0].destination, '/index.html');
-  assert.match(vercelJson.rewrites[0].source, /api/);
+  assert.equal(vercelJson.rewrites[0].source, '/api/(.*)');
+  assert.equal(vercelJson.rewrites[0].destination, '/api/index?__vercel_path=$1');
+  assert.equal(vercelJson.rewrites[1].destination, '/index.html');
+  assert.match(vercelJson.rewrites[1].source, /api/);
 
   // Verify createExpressApp enforces auth on AI/jobs routes while keeping /api/ai/health public
   const authStore = createTestAuthStore();
