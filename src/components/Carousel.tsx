@@ -119,7 +119,7 @@ export default function Carousel() {
       <div className="relative z-10 self-start">
         <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 backdrop-blur-md border border-white/10 text-emerald-400 text-xs font-semibold tracking-wider uppercase">
           <IconComponent className="w-4 h-4 animate-pulse text-emerald-400" />
-          <span>Anshu CareerAI Core Modules</span>
+          <span>RoleSpring Core Modules</span>
         </div>
       </div>
 

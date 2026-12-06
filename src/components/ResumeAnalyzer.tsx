@@ -611,7 +611,7 @@ export default function ResumeAnalyzer({
     } catch (err) {
       console.error(err);
       setError(
-        'Could not connect to Gemini API. Launching Anshu CareerAI Offline Resume Diagnostics Engine...'
+        'Could not connect to Gemini API. Launching RoleSpring Offline Resume Diagnostics Engine...'
       );
 
       // Fallback preconfigured highly-intelligent feedback

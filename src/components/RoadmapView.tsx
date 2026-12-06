@@ -343,7 +343,7 @@ export default function RoadmapView({
       void saveGeneratedRoadmap(data.roadmap, experience);
     } catch (err: any) {
       console.error(err);
-      setError('Could not connect to Gemini API. Utilizing Anshu CareerAI Offline Roadmap Engine...');
+      setError('Could not connect to Gemini API. Utilizing RoleSpring Offline Roadmap Engine...');
 
       // Fallback tailored to possessed skills, active learningGoals, and market gaps
       if (fallbackTimerRef.current !== null) {

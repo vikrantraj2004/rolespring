@@ -589,7 +589,7 @@ export default function InterviewPrep({
             const wrapUpMsg: InterviewMessage = {
               id: Math.random().toString(36).substr(2, 9),
               sender: 'interviewer',
-              text: `This completes our simulated session. You navigated all core milestones of the Anshu CareerAI Prep Room. Keep refining these exact response templates!`,
+              text: `This completes our simulated session. You navigated all core milestones of the RoleSpring Mock Prep Room. Keep refining these exact response templates!`,
               timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             };
             const withWrap = [...messagesRef.current, wrapUpMsg];
@@ -623,7 +623,7 @@ export default function InterviewPrep({
           </div>
           <div>
             <h3 className="text-sm font-bold text-slate-800">Mock Prep Chat Room</h3>
-            <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">Anshu CareerAI Active Simulators</p>
+            <p className="text-[11px] text-slate-400 font-semibold uppercase tracking-wider">RoleSpring AI Interview Simulator</p>
           </div>
         </div>
 
