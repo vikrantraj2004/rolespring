@@ -3,8 +3,8 @@ import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
 import type { Algorithm } from '@node-rs/argon2';
 import type { PrismaClient } from '@prisma/client';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { isProductionRuntime, isVercelRuntime } from './aiClient.ts';
-import { getPrisma } from './db.ts';
+import { isProductionRuntime, isVercelRuntime } from './aiClient.js';
+import { getPrisma } from './db.js';
 
 export const SESSION_COOKIE_NAME = 'rs_session';
 export const SESSION_TTL_DEFAULT_MS = 24 * 60 * 60 * 1000; // 24 hours

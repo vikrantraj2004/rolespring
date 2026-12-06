@@ -1,8 +1,8 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaClient } from '@prisma/client';
-import { SAFE_USER_SELECT, toPublicUser } from './auth.ts';
+import { SAFE_USER_SELECT, toPublicUser } from './auth.js';
 import type { AuthenticatedUser } from './auth.ts';
-import { getPrisma } from './db.ts';
+import { getPrisma } from './db.js';
 
 export const DEFAULT_LIST_LIMIT = 20;
 export const MAX_LIST_LIMIT = 50;

@@ -4,7 +4,7 @@ import {
   createPrismaAuthStore,
   createRequireAuthMiddleware,
   requireSameOrigin,
-} from './auth.ts';
+} from './auth.js';
 import type { AuthStore } from './auth.ts';
 import {
   createPrismaPersistenceStore,
@@ -15,7 +15,7 @@ import {
   validateResumeAnalysisPayload,
   validateRoadmapCreatePayload,
   validateRoadmapUpdatePayload,
-} from './persistence.ts';
+} from './persistence.js';
 import type { PersistenceStore } from './persistence.ts';
 
 export interface PersistenceRouterOptions {

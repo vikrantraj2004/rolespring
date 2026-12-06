@@ -1,20 +1,20 @@
 import express from 'express';
 import type { Express, RequestHandler } from 'express';
 import { GoogleGenAI, Type } from '@google/genai';
-import { createAiClient } from './aiClient.ts';
+import { createAiClient } from './aiClient.js';
 import type { AiClient } from './aiClient.ts';
-import { createAiRouter } from './aiRoutes.ts';
+import { createAiRouter } from './aiRoutes.js';
 import {
   createRateLimiter,
   createRequireAuthMiddleware,
   extractClientIp,
   requireSameOrigin,
-} from './auth.ts';
+} from './auth.js';
 import type { AuthStore } from './auth.ts';
-import { createAuthRouter } from './authRoutes.ts';
-import { isPlainObject } from './persistence.ts';
+import { createAuthRouter } from './authRoutes.js';
+import { isPlainObject } from './persistence.js';
 import type { PersistenceStore } from './persistence.ts';
-import { createPersistenceRouter } from './persistenceRoutes.ts';
+import { createPersistenceRouter } from './persistenceRoutes.js';
 
 export interface CreateExpressAppOptions {
   aiClient?: AiClient;

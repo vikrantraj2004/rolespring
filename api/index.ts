@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createExpressApp } from '../server/app.ts';
+import { createExpressApp } from '../server/app.js';
 
 // Keep raw HTTP stream intact so Express json() and raw() multipart PDF handling work on Vercel.
 export const config = {

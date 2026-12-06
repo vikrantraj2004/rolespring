@@ -1,8 +1,8 @@
 import express, { Router } from 'express';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
-import { resolveMaxPdfBytes } from './aiClient.ts';
+import { resolveMaxPdfBytes } from './aiClient.js';
 import type { AiClient, AiClientFailure, AiClientResult } from './aiClient.ts';
-import { createRateLimiter, extractClientIp, requireAuth, requireSameOrigin } from './auth.ts';
+import { createRateLimiter, extractClientIp, requireAuth, requireSameOrigin } from './auth.js';
 
 export interface AiRouterOptions {
   maxPdfBytes?: number;

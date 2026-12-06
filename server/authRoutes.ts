@@ -21,7 +21,7 @@ import {
   shouldUseSecureCookie,
   toPublicUser,
   verifyPassword,
-} from './auth.ts';
+} from './auth.js';
 import type { AuthStore } from './auth.ts';
 
 export interface AuthRouterOptions {

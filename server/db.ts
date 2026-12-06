@@ -1,7 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import pg from 'pg';
-import { isVercelRuntime } from './aiClient.ts';
+import { isVercelRuntime } from './aiClient.js';
 
 declare global {
   var __rolespringPgPool: pg.Pool | undefined;
