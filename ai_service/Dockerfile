@@ -37,7 +37,7 @@ COPY ai_service /app/ai_service
 # Enforce offline Hugging Face model loading and eager startup warmup after build-time caching.
 ENV HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
-    ROLESPRING_WARM_EMBEDDINGS=true \
+    ROLESPRING_WARM_EMBEDDINGS=false \
     ROLESPRING_DEFAULT_CAREER_MODEL=svm \
     PORT=8000
 
