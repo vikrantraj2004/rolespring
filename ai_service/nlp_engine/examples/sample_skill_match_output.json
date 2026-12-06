@@ -1,0 +1,20 @@
+{
+  "matched_skills": [
+    "python"
+  ],
+  "related_skills": [
+    {
+      "candidate_skill_id": "machine_learning",
+      "required_skill_id": "deep_learning",
+      "similarity_score": 0.5546
+    }
+  ],
+  "missing_skills": [
+    "sql",
+    "deep_learning",
+    "data_visualization",
+    "communication"
+  ],
+  "match_percentage": 20.0,
+  "matching_method": "exact_canonical_with_semantic_relations"
+}

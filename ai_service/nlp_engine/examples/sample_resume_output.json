@@ -1,0 +1,99 @@
+{
+  "document_id": "synthetic_resume_001",
+  "extracted_skills": [
+    {
+      "skill_id": "python",
+      "canonical_name": "Python",
+      "matched_text": "Python",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Core stack: Python, TypeScript, ReactJS, Nodejs, Postgres, and Docker.",
+      "start_char": 74,
+      "end_char": 80
+    },
+    {
+      "skill_id": "typescript",
+      "canonical_name": "TypeScript",
+      "matched_text": "TypeScript",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Core stack: Python, TypeScript, ReactJS, Nodejs, Postgres, and Docker.",
+      "start_char": 82,
+      "end_char": 92
+    },
+    {
+      "skill_id": "react",
+      "canonical_name": "React",
+      "matched_text": "ReactJS",
+      "match_type": "alias",
+      "confidence": 0.95,
+      "evidence": "Core stack: Python, TypeScript, ReactJS, Nodejs, Postgres, and Docker.",
+      "start_char": 94,
+      "end_char": 101
+    },
+    {
+      "skill_id": "node_js",
+      "canonical_name": "Node.js",
+      "matched_text": "Nodejs",
+      "match_type": "alias",
+      "confidence": 0.95,
+      "evidence": "Core stack: Python, TypeScript, ReactJS, Nodejs, Postgres, and Docker.",
+      "start_char": 103,
+      "end_char": 109
+    },
+    {
+      "skill_id": "postgresql",
+      "canonical_name": "PostgreSQL",
+      "matched_text": "Postgres",
+      "match_type": "alias",
+      "confidence": 0.95,
+      "evidence": "Core stack: Python, TypeScript, ReactJS, Nodejs, Postgres, and Docker.",
+      "start_char": 111,
+      "end_char": 119
+    },
+    {
+      "skill_id": "data_visualization",
+      "canonical_name": "Data Visualization",
+      "matched_text": "data visualization",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Built interactive data visualization dashboards and statistical analysis pipelines.",
+      "start_char": 151,
+      "end_char": 169
+    },
+    {
+      "skill_id": "statistics",
+      "canonical_name": "Statistics",
+      "matched_text": "statistical analysis",
+      "match_type": "alias",
+      "confidence": 0.95,
+      "evidence": "Built interactive data visualization dashboards and statistical analysis pipelines.",
+      "start_char": 185,
+      "end_char": 205
+    },
+    {
+      "skill_id": "communication",
+      "canonical_name": "Communication",
+      "matched_text": "communication skills",
+      "match_type": "alias",
+      "confidence": 0.95,
+      "evidence": "Collaborated across teams with strong communication skills and project planning.",
+      "start_char": 255,
+      "end_char": 275
+    },
+    {
+      "skill_id": "project_management",
+      "canonical_name": "Project Management",
+      "matched_text": "project planning",
+      "match_type": "alias",
+      "confidence": 0.95,
+      "evidence": "Collaborated across teams with strong communication skills and project planning.",
+      "start_char": 280,
+      "end_char": 296
+    }
+  ],
+  "unmapped_terms": [
+    "Docker"
+  ],
+  "pipeline_version": "nlp_engine-1.0.0"
+}

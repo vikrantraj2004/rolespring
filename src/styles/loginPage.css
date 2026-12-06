@@ -1,0 +1,570 @@
+/* RoleSpring Login Page styles — faithful translation of the supplied standalone design */
+
+.rs-login-page {
+  --ink-navy: #0a1f33;
+  --ink-slate: #1b3852;
+  --accent-orange: #ff7a3d;
+  --accent-amber: #ffb347;
+  --accent-cyan: #18c8ff;
+  --accent-violet: #9333ea;
+
+  --rs-font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --rs-font-ui: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+
+  min-height: 100vh;
+  width: 100%;
+  font-family: var(--rs-font-ui);
+  display: grid;
+  grid-template-columns: 1.18fr 0.82fr;
+  align-items: center;
+  padding: clamp(2rem, 5.55vw, 5.5rem);
+  position: relative;
+  overflow-x: hidden;
+  overflow-y: auto;
+  /* Pale morning sky on the left, warm peach toward the right */
+  background:
+    radial-gradient(circle at 56% 2%, rgba(252, 240, 200, 0.95) 0%, rgba(252, 240, 200, 0) 38%),
+    radial-gradient(circle at 100% 88%, rgba(238, 176, 124, 0.95) 0%, rgba(238, 176, 124, 0) 55%),
+    radial-gradient(circle at 0% 0%, #d2e5f6 0%, rgba(210, 229, 246, 0) 50%),
+    linear-gradient(160deg, #e7e6e0 0%, #f3e6d4 58%, #f3d3b2 100%);
+}
+
+/* Full-Bleed Vector Artwork Canvas (Zero external image dependency) */
+.rs-login-page .scene-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  transform: translate3d(var(--bg-x, 0px), var(--bg-y, 0px), 0) scale(1.03);
+  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.rs-login-page .dash-flow {
+  stroke-dasharray: 12 12;
+  animation: rsDashAdvance 24s linear infinite;
+}
+
+.rs-login-page .ribbon-breathe {
+  animation: rsRibbonFloat 12s ease-in-out infinite alternate;
+  transform-origin: 950px 320px;
+}
+
+.rs-login-page .sun-flare {
+  animation: rsFlarePulse 5s ease-in-out infinite alternate;
+  transform-origin: 800px 60px;
+}
+
+/* Pointer-driven light bloom */
+.rs-login-page .pointer-aura {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    540px circle at var(--px, 74%) var(--py, 45%),
+    var(--aura-color, rgba(255, 162, 74, 0.22)),
+    transparent 70%
+  );
+  transition: background 0.35s ease;
+}
+
+/* Left Hero Column */
+.rs-login-page .hero-section {
+  position: relative;
+  z-index: 2;
+  max-width: 600px;
+}
+
+.rs-login-page .brand-lockup {
+  position: absolute;
+  top: clamp(1.5rem, 4.4vw, 4.4rem);
+  left: clamp(2rem, 5.55vw, 5.5rem);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: #12213c;
+  font-family: var(--rs-font-display);
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.rs-login-page .brand-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #12213c;
+  display: grid;
+  place-items: center;
+}
+
+.rs-login-page .brand-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent-orange);
+}
+
+.rs-login-page .hero-kicker {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #566277;
+  margin-bottom: 0.9rem;
+}
+
+.rs-login-page .hero-title {
+  font-family: var(--rs-font-display);
+  font-size: clamp(2.5rem, 4.25vw, 3.9rem);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+  color: #12213c;
+  margin-bottom: 1.5rem;
+}
+
+/* Feature list */
+.rs-login-page .feature-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+}
+
+.rs-login-page .feature-item {
+  display: grid;
+  grid-template-columns: 8px 1fr;
+  column-gap: 0.85rem;
+  align-items: start;
+  text-align: left;
+}
+
+.rs-login-page .feature-dot {
+  width: 7px;
+  height: 7px;
+  margin-top: 0.42rem;
+  border-radius: 50%;
+  background: var(--accent-orange);
+}
+
+.rs-login-page .feature-title {
+  display: block;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #12213c;
+}
+
+.rs-login-page .feature-note {
+  display: block;
+  font-size: 0.88rem;
+  color: #566277;
+  margin-top: 0.05rem;
+}
+
+/* Enhanced Frosted Glass Sign-In Card */
+.rs-login-page .card-perspective {
+  perspective: 1100px;
+  justify-self: end;
+  width: 100%;
+  max-width: 420px;
+  z-index: 3;
+}
+
+.rs-login-page .signin-card {
+  position: relative;
+  width: 100%;
+  padding: 1.8rem 1.8rem 1.6rem;
+  border-radius: 28px;
+  background: linear-gradient(145deg, rgba(74, 76, 90, 0.86) 0%, rgba(52, 54, 66, 0.88) 100%);
+  backdrop-filter: blur(26px) saturate(120%);
+  -webkit-backdrop-filter: blur(26px) saturate(120%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 30px 64px -18px rgba(18, 33, 60, 0.45),
+    inset 0 1px 1px rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg));
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s ease, border-color 0.3s ease;
+  transform-style: preserve-3d;
+  overflow: hidden;
+}
+
+/* Glass edge highlight */
+.rs-login-page .signin-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.4) 0%,
+    rgba(255, 255, 255, 0.05) 45%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Specular pointer sheen */
+.rs-login-page .signin-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    360px circle at var(--card-mx, 50%) var(--card-my, 18%),
+    rgba(255, 255, 255, 0.2),
+    rgba(255, 162, 74, 0.08) 45%,
+    transparent 75%
+  );
+  opacity: var(--sheen-opacity, 0.5);
+  transition: opacity 0.3s ease;
+}
+
+.rs-login-page .signin-card.is-engaged {
+  box-shadow:
+    0 36px 72px -18px rgba(18, 33, 60, 0.55),
+    0 0 40px rgba(255, 122, 61, 0.16),
+    inset 0 1px 1px rgba(255, 255, 255, 0.4);
+}
+
+/* Auth Mode Toggle Switch inside the Card */
+.rs-login-page .auth-switcher {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  margin-bottom: 1.5rem;
+  position: relative;
+}
+
+.rs-login-page .auth-tab {
+  position: relative;
+  z-index: 1;
+  height: 34px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-family: var(--rs-font-display);
+  font-size: 0.82rem;
+  font-weight: 700;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.rs-login-page .auth-tab.is-active {
+  background: #ffffff;
+  color: #12213c;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.rs-login-page .signin-card h2 {
+  font-family: var(--rs-font-display);
+  font-size: 2rem;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  color: #ffffff;
+  margin-bottom: 0.2rem;
+}
+
+.rs-login-page .signin-subtitle {
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.78);
+  margin-bottom: 1.15rem;
+}
+
+.rs-login-page .auth-alert {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 1rem;
+  border-radius: 12px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  backdrop-filter: blur(8px);
+}
+
+.rs-login-page .auth-alert-error {
+  background: rgba(153, 27, 27, 0.62);
+  border: 1px solid rgba(254, 202, 202, 0.55);
+  color: #fff5f5;
+}
+
+.rs-login-page .auth-alert-success {
+  background: rgba(6, 95, 70, 0.65);
+  border: 1px solid rgba(167, 243, 208, 0.6);
+  color: #ecfdf5;
+}
+
+.rs-login-page .field-group {
+  margin-bottom: 1rem;
+}
+
+.rs-login-page .field-label {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #ffffff;
+  margin-bottom: 0.4rem;
+}
+
+.rs-login-page .input-wrap {
+  position: relative;
+}
+
+.rs-login-page .field-input {
+  width: 100%;
+  height: 46px;
+  padding: 0 1rem;
+  font-family: var(--rs-font-ui);
+  font-size: 0.95rem;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 12px;
+  transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.rs-login-page .field-input.has-toggle {
+  padding-right: 3.6rem;
+}
+
+.rs-login-page .field-input.rs-select {
+  appearance: none;
+  cursor: pointer;
+}
+
+.rs-login-page .field-input.rs-select option {
+  color: var(--ink-navy);
+  background: #ffffff;
+}
+
+.rs-login-page .field-input::placeholder {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.rs-login-page .field-input:focus {
+  outline: none;
+  background: rgba(255, 255, 255, 0.18);
+  border-color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(255, 122, 61, 0.35);
+}
+
+.rs-login-page .toggle-pw {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  padding: 0.2rem 0.1rem;
+  color: #ffffff;
+  font-family: var(--rs-font-ui);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rs-login-page .form-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.8rem;
+  margin-bottom: 1.3rem;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.rs-login-page .checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+}
+
+.rs-login-page .checkbox-label input {
+  accent-color: var(--accent-orange);
+  width: 15px;
+  height: 15px;
+}
+
+.rs-login-page .forgot-link {
+  color: #ffffff;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: none;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+/* Orange primary button with magnetic pointer pull */
+.rs-login-page .btn-primary {
+  width: 100%;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-family: var(--rs-font-display);
+  font-size: 0.975rem;
+  font-weight: 700;
+  color: #12213c;
+  background: var(--accent-orange);
+  border: none;
+  border-radius: 12px;
+  cursor: pointer;
+  box-shadow: 0 12px 26px -8px rgba(255, 122, 61, 0.55);
+  transform: translate3d(var(--btn-x, 0px), var(--btn-y, 0px), 0);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease, opacity 0.2s ease, background-color 0.2s ease;
+}
+
+.rs-login-page .btn-primary:hover:not(:disabled) {
+  background: #ff8a52;
+  box-shadow:
+    0 16px 32px -8px rgba(255, 122, 61, 0.65),
+    0 0 26px rgba(255, 122, 61, 0.4);
+}
+
+.rs-login-page .btn-primary:disabled {
+  opacity: 0.8;
+  cursor: not-allowed;
+}
+
+.rs-login-page .divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.2rem 0 0.95rem;
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.rs-login-page .divider::before,
+.rs-login-page .divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.rs-login-page .social-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.65rem;
+  margin-bottom: 1.25rem;
+}
+
+.rs-login-page .btn-social {
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: transparent;
+  color: #ffffff;
+  font-family: var(--rs-font-ui);
+  font-size: 0.85rem;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.2s ease, border-color 0.2s ease;
+}
+
+.rs-login-page .btn-social:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.7);
+  transform: translateY(-2px);
+}
+
+.rs-login-page .signup-prompt {
+  text-align: center;
+  font-size: 0.8125rem;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.rs-login-page .signup-prompt button {
+  background: none;
+  border: none;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+@keyframes rsDashAdvance {
+  to {
+    stroke-dashoffset: -240;
+  }
+}
+
+@keyframes rsRibbonFloat {
+  from {
+    transform: translate(-6px, 4px) rotate(-0.5deg);
+  }
+  to {
+    transform: translate(8px, -6px) rotate(0.6deg);
+  }
+}
+
+@keyframes rsFlarePulse {
+  from {
+    transform: scale(0.95);
+    opacity: 0.78;
+  }
+  to {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@media (max-width: 960px) {
+  .rs-login-page {
+    grid-template-columns: 1fr;
+    gap: 2rem;
+    padding: 2rem 1.25rem;
+  }
+
+  .rs-login-page .hero-section {
+    text-align: center;
+    margin: 0 auto;
+    background: rgba(255, 255, 255, 0.74);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    padding: 1.5rem;
+    border-radius: 20px;
+  }
+
+  .rs-login-page .card-perspective {
+    justify-self: center;
+  }
+
+  .rs-login-page .brand-lockup {
+    position: relative;
+    top: auto;
+    left: auto;
+    justify-self: center;
+    padding: 0.4rem 0.9rem 0.4rem 0.5rem;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.74);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+}

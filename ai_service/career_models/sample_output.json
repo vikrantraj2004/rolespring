@@ -1,0 +1,19 @@
+{
+  "predictions": [
+    {
+      "career_category_id": "ai_ml_engineer",
+      "score": 0.611175995593457
+    },
+    {
+      "career_category_id": "software_engineer",
+      "score": 0.21324960883182023
+    },
+    {
+      "career_category_id": "finance_associate",
+      "score": 0.09535535411748013
+    }
+  ],
+  "model_name": "tfidf_linear_svm",
+  "model_version": "1.0.0",
+  "score_type": "normalized_score"
+}

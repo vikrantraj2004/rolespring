@@ -1,10 +1,20 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@700;800&family=JetBrains+Mono:wght@400;500;700&display=swap');
 @import "tailwindcss";
 
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Outfit", sans-serif;
   --font-mono: "JetBrains Mono", monospace;
+
+  /* RoleSpring palette */
+  --color-ink: #14160f;
+  --color-ink-muted: #5a6152;
+  --color-lime: #c6f432;
+  --color-mint: #4fd1a1;
+  --color-sky: #c8ebf7;
+  --color-gap: #e8894a;
+  --color-canvas: #e8ede4;
+
 }
 
 body {
@@ -18,4 +28,68 @@ h1, h2, h3, h4, h5, h6 {
 
 .font-mono {
   font-family: var(--font-mono);
+}
+
+/* Dashboard-only theme. Scoped to .rs-dash so the login page is unaffected.
+   Feature pages use indigo-*, emerald-* and amber-*; redefining the variables here
+   re-themes them without touching their code. */
+.rs-dash {
+  color: var(--color-ink);
+  background-color: var(--color-canvas);
+  background-image:
+    radial-gradient(640px 460px at 10% 6%, #cdf5df, transparent 70%),
+    radial-gradient(640px 460px at 82% 26%, #eef7b0, transparent 70%),
+    radial-gradient(700px 520px at 28% 100%, #c8ebf7, transparent 70%);
+  background-attachment: fixed;
+  --color-indigo-50: #f5fbdc;
+  --color-indigo-100: #ebf7b4;
+  --color-indigo-200: #dcef7f;
+  --color-indigo-300: #cde85a;
+  --color-indigo-400: #c6f432;
+  --color-indigo-500: #2b2f22;
+  --color-indigo-600: #14160f;
+  --color-indigo-700: #0c0d0a;
+  --color-indigo-800: #0c0d0a;
+  --color-indigo-900: #050604;
+  --color-emerald-50: #e3f8ef;
+  --color-emerald-100: #c9f1e0;
+  --color-emerald-200: #a5e6cd;
+  --color-emerald-500: #4fd1a1;
+  --color-emerald-600: #1f9c73;
+  --color-emerald-700: #17795a;
+  --color-amber-50: #fdf0e4;
+  --color-amber-100: #fbe0c8;
+  --color-amber-200: #f6c9a3;
+  --color-amber-500: #e8894a;
+  --color-amber-600: #b8561f;
+  --color-amber-700: #94441a;
+}
+
+/* Glass surfaces */
+.glass {
+  background: rgba(255, 255, 255, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border-radius: 24px;
+  box-shadow: 0 10px 30px rgba(40, 60, 30, 0.08);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass { background: rgba(255, 255, 255, 0.88); }
+}
+
+/* Feature pages: their white cards become soft frosted surfaces */
+.rs-view .bg-white { background-color: rgba(255, 255, 255, 0.62); }
+.rs-view .bg-slate-50 { background-color: rgba(255, 255, 255, 0.42); }
+
+/* Gentle glow for the career map */
+@keyframes rs-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+.rs-pulse { animation: rs-pulse 3.2s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

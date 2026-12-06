@@ -39,3 +39,16 @@ htmlcov/
 Thumbs.db
 .vscode/
 .idea/
+# Local Python virtual environments
+.venv*/
+
+# Generated job pipeline data and outputs
+ai_service/data_pipeline/raw/
+ai_service/data_pipeline/outputs/
+
+# Generated pipeline data and outputs (at any nesting level)
+**/data/raw/
+**/outputs/
+
+# Local IDE workspace files
+*.code-workspace

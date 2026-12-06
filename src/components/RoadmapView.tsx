@@ -1,7 +1,37 @@
-import { useState, useEffect } from 'react';
-import { motion } from 'motion/react';
-import { CareerRoadmap, User } from '../types';
-import { Compass, Calendar, Award, CheckSquare, ExternalLink, BookOpen, ChevronRight, Loader2, PlayCircle, PlusCircle, Trash2 } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { apiClient, ApiClientError } from '../api/client';
+import type {
+  CareerPredictionResponse,
+  CareerRoadmap,
+  NlpOutput,
+  User,
+} from '../types';
+import { DEFAULT_SKILL_LABELS, mergeLearningGoals } from './jobExplorerUtils';
+import { getCareerCategoryLabel } from './resumeAnalyzerUtils';
+import {
+  aggregateMarketSkillGaps,
+  buildGenerateRoadmapPayload,
+  buildOfflineFallbackRoadmap,
+  buildRoadmapJobsMatchPayload,
+  resolveTargetRoleCategory,
+  type MarketSkillGapItem,
+} from './roadmapUtils';
+import {
+  Compass,
+  Calendar,
+  Award,
+  CheckSquare,
+  ExternalLink,
+  BookOpen,
+  Loader2,
+  PlayCircle,
+  PlusCircle,
+  Trash2,
+  Target,
+  Cpu,
+  X,
+  Info,
+} from 'lucide-react';
 
 interface RoadmapViewProps {
   user: User;
@@ -9,6 +39,12 @@ interface RoadmapViewProps {
   setTargetRole: (role: string) => void;
   skills: string[];
   setSkills: (skills: string[] | ((prev: string[]) => string[])) => void;
+  learningGoals?: string[];
+  onAddLearningGoals?: (targetSkills: string[]) => void;
+  onMarkSkillAcquired?: (skillName: string) => void;
+  onRemoveLearningGoal?: (skillName: string) => void;
+  resumeNlpResult?: NlpOutput | null;
+  careerPrediction?: CareerPredictionResponse | null;
   onCompletedTasksChange?: (count: number) => void;
 }
 
@@ -18,6 +54,12 @@ export default function RoadmapView({
   setTargetRole, 
   skills, 
   setSkills,
+  learningGoals = [],
+  onAddLearningGoals,
+  onMarkSkillAcquired,
+  onRemoveLearningGoal,
+  resumeNlpResult = null,
+  careerPrediction = null,
   onCompletedTasksChange 
 }: RoadmapViewProps) {
   const [newSkill, setNewSkill] = useState('');
@@ -26,6 +68,13 @@ export default function RoadmapView({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [checkedActions, setCheckedActions] = useState<Record<string, boolean>>({});
+
+  // Progressive enhancement: market-gap intelligence from Python AI job matcher
+  const [marketGaps, setMarketGaps] = useState<MarketSkillGapItem[]>([]);
+  const [relevantJobsCount, setRelevantJobsCount] = useState(0);
+  const [canonicalSkills, setCanonicalSkills] = useState<string[]>([]);
+  const [marketLoading, setMarketLoading] = useState(false);
+  const [marketNote, setMarketNote] = useState('');
 
   const handleAddSkill = () => {
     if (newSkill.trim() && !skills.includes(newSkill.trim())) {
@@ -55,86 +104,118 @@ export default function RoadmapView({
     }
   }, [checkedActions, roadmap, onCompletedTasksChange]);
 
+  // Fetch optional role-relevant market gaps using ONLY possessed skills (never learningGoals)
+  useEffect(() => {
+    const trimmedRole = targetRole.trim();
+    if (!trimmedRole) {
+      setMarketGaps([]);
+      setRelevantJobsCount(0);
+      setMarketNote('');
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setMarketLoading(true);
+      setMarketNote('');
+
+      const payload = buildRoadmapJobsMatchPayload(trimmedRole, skills, 20);
+      apiClient
+        .matchJobs(payload, controller.signal)
+        .then((res) => {
+          setCanonicalSkills(res.candidate_profile.canonical_skill_ids);
+          const { gaps, relevantJobCount } = aggregateMarketSkillGaps({
+            matches: res.matches,
+            targetRole: trimmedRole,
+            candidateSkills: skills,
+            learningGoals,
+            skillLabels: DEFAULT_SKILL_LABELS,
+            maxSkills: 6,
+          });
+          setMarketGaps(gaps);
+          setRelevantJobsCount(relevantJobCount);
+          if (relevantJobCount === 0) {
+            setMarketNote(
+              'No close canonical job postings matched this custom role title; Gemini will still tailor your roadmap using your profile and Learning Goals.'
+            );
+          }
+        })
+        .catch((err: unknown) => {
+          if ((err as any)?.name === 'AbortError') return;
+          setMarketGaps([]);
+          setRelevantJobsCount(0);
+          const message =
+            err instanceof ApiClientError && err.status === 503
+              ? 'Python AI market-gap insights are temporarily unavailable; roadmap generation remains active.'
+              : 'Market-gap service unavailable offline; roadmap generation remains fully active.';
+          setMarketNote(message);
+        })
+        .finally(() => {
+          setMarketLoading(false);
+        });
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [targetRole, skills, learningGoals]);
+
+  const possessedOrGoalKeys = useMemo(() => {
+    return new Set(
+      [...skills, ...learningGoals].map((item) => item.trim().toLowerCase()).filter(Boolean)
+    );
+  }, [skills, learningGoals]);
+
+  const topPredictedCategory = careerPrediction?.predictions?.[0] ?? null;
+  const topPredictedLabel = topPredictedCategory
+    ? getCareerCategoryLabel(topPredictedCategory.career_category_id)
+    : null;
+  const resolvedRoleCategory = useMemo(() => resolveTargetRoleCategory(targetRole), [targetRole]);
+  const predictionDiffersFromTarget = Boolean(
+    topPredictedCategory &&
+      resolvedRoleCategory !== topPredictedCategory.career_category_id
+  );
+
+  const handleQueueSkillToGoals = (skillName: string) => {
+    const { addedGoals } = mergeLearningGoals(skills, learningGoals, [skillName]);
+    if (addedGoals.length > 0) {
+      onAddLearningGoals?.(addedGoals);
+    }
+  };
+
   const handleGenerateRoadmap = async () => {
     setLoading(true);
     setError('');
     setRoadmap(null);
 
-    try {
-      const response = await fetch('/api/ai/roadmap', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          role: targetRole,
-          currentSkills: skills,
-          experienceLevel: experience,
-        }),
-      });
+    const marketMissingSkills = marketGaps.map((g) => g.displayName);
+    const payload = buildGenerateRoadmapPayload({
+      role: targetRole,
+      currentSkills: skills,
+      experienceLevel: experience,
+      learningGoals,
+      marketMissingSkills,
+      canonicalSkills,
+      careerPrediction,
+    });
 
-      const data = await response.json();
-      if (response.ok) {
-        setRoadmap(data.roadmap);
-      } else {
-        throw new Error(data.message || 'Failed to generate roadmap');
-      }
+    try {
+      const data = await apiClient.generateRoadmap(payload);
+      setRoadmap(data.roadmap);
     } catch (err: any) {
       console.error(err);
       setError('Could not connect to Gemini API. Utilizing Anshu CareerAI Offline Roadmap Engine...');
-      
-      // Fallback preconfigured intelligent roadmap
+
+      // Fallback tailored to possessed skills, active learningGoals, and market gaps
       setTimeout(() => {
-        const fallback: CareerRoadmap = {
+        const fallback = buildOfflineFallbackRoadmap({
           role: targetRole,
-          overview: `Tailored roadmap generated for scaling up as a ${targetRole}. Focuses on filling gaps based on your background.`,
-          estimatedTime: experience === 'Beginner' ? '9 - 12 Months' : '4 - 6 Months',
-          difficulty: experience as any,
-          phases: [
-            {
-              phaseTitle: 'Phase 1: Core Fundamentals & Paradigm Shifts',
-              duration: 'Weeks 1-6',
-              description: 'Consolidate fundamental theoretical bases, toolchains, and environment configuration.',
-              skillsToLearn: ['Core Language Mechanics', 'Advanced OOP and functional principles', 'Control flow analysis'],
-              recommendedResources: [
-                { title: 'The Ultimate CareerAI Core Pathway', type: 'course', url: '#' },
-                { title: 'Systematic Engineering Design Patterns', type: 'book', url: '#' }
-              ],
-              actionItems: [
-                'Set up local sandboxes, debuggers, and Git workflows',
-                'Write 5 robust pipeline scripts using asynchronous patterns',
-                'Analyze target role job descriptions to catalog standard tech'
-              ]
-            },
-            {
-              phaseTitle: 'Phase 2: Architectural Construction & Advanced Workflows',
-              duration: 'Weeks 7-14',
-              description: 'Dive deep into structural building, libraries, system scaling, and framework components.',
-              skillsToLearn: ['Performance profiling', 'Automated unit/e2e testing frameworks', 'State containers'],
-              recommendedResources: [
-                { title: 'High-Performance Systems Design Guide', type: 'article', url: '#' },
-                { title: 'Modern State Controllers & Caches', type: 'course', url: '#' }
-              ],
-              actionItems: [
-                'Deconstruct a complex app layout and re-architect it',
-                'Write comprehensive unit test suites aiming for 85% coverage',
-                'Perform latency bottlenecks profiling under high loads'
-              ]
-            },
-            {
-              phaseTitle: 'Phase 3: Production Engineering, Devops & Final Placement',
-              duration: 'Weeks 15-20',
-              description: 'Containerization, secure environment management, CI/CD pipeline integration, and mock prep.',
-              skillsToLearn: ['Container design (Docker)', 'Holographic system architectures', 'Production logs auditing'],
-              recommendedResources: [
-                { title: 'Fullstack Microservices Masterclass', type: 'course', url: '#' }
-              ],
-              actionItems: [
-                'Package your capstone project using multi-stage container files',
-                'Configure automated deployment checks on code merges',
-                'Conduct 3 complete mock interviews using the CareerAI Interview room'
-              ]
-            }
-          ]
-        };
+          currentSkills: skills,
+          experienceLevel: experience,
+          learningGoals,
+          marketMissingSkills,
+        });
         setRoadmap(fallback);
       }, 1000);
     } finally {
@@ -234,7 +315,9 @@ export default function RoadmapView({
         {/* Current Skills Tags */}
         {skills.length > 0 && (
           <div className="space-y-1 pt-2">
-            <span className="text-xs font-semibold text-slate-500">Your Declared Competencies:</span>
+            <span className="text-xs font-semibold text-slate-500">
+              Your Declared Competencies (Possessed Skills):
+            </span>
             <div className="flex flex-wrap gap-1.5 pt-1">
               {skills.map((skill, index) => (
                 <span
@@ -244,13 +327,136 @@ export default function RoadmapView({
                   {skill}
                   <button
                     onClick={() => handleRemoveSkill(index)}
-                    className="text-indigo-400 hover:text-indigo-600 focus:outline-none"
+                    className="text-indigo-400 hover:text-indigo-600 focus:outline-none cursor-pointer"
+                    aria-label={`Remove possessed skill ${skill}`}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </span>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* Separate Target Learning Goals Panel */}
+        <div className="p-3.5 bg-amber-50/50 border border-amber-200/80 rounded-xl space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+              <Target className="w-3.5 h-3.5 text-amber-600" />
+              <span>Learning Goals ({learningGoals.length}) — Priority Targets</span>
+            </span>
+            <span className="text-[11px] font-semibold text-amber-800">
+              Separate from possessed skills until you click Mark Acquired
+            </span>
+          </div>
+          {learningGoals.length === 0 ? (
+            <p className="text-xs text-amber-800/80">
+              No target learning goals queued yet. Add missing skills below or from Industry Job Matcher.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {learningGoals.map((goal) => (
+                <div
+                  key={goal}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-xs font-semibold text-slate-700"
+                >
+                  <span>{goal}</span>
+                  {onMarkSkillAcquired && (
+                    <button
+                      type="button"
+                      onClick={() => onMarkSkillAcquired(goal)}
+                      className="px-1.5 py-0.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded text-[10px] font-bold cursor-pointer"
+                      title="Promote this learning goal into your possessed skills"
+                    >
+                      Mark Acquired
+                    </button>
+                  )}
+                  {onRemoveLearningGoal && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveLearningGoal(goal)}
+                      aria-label={`Remove ${goal} from learning goals`}
+                      className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Optional Market Skill Gaps & Lifted Resume Career Context */}
+        {(topPredictedLabel || resumeNlpResult || marketLoading || marketGaps.length > 0 || marketNote) && (
+          <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl space-y-2.5">
+            {topPredictedCategory && topPredictedLabel && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/70">
+                <div className="flex items-center gap-2 text-xs text-slate-700">
+                  <Cpu className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span>
+                    Resume SVM Prediction: <strong>{topPredictedLabel}</strong> (score{' '}
+                    {topPredictedCategory.score.toFixed(2)})
+                    {resumeNlpResult
+                      ? ` • ${resumeNlpResult.extracted_skills.length} canonical resume skill(s)`
+                      : ''}
+                  </span>
+                </div>
+                {predictionDiffersFromTarget && (
+                  <button
+                    type="button"
+                    onClick={() => setTargetRole(topPredictedLabel)}
+                    className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-md text-[11px] font-bold cursor-pointer"
+                  >
+                    Align Role to {topPredictedLabel}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                <Info className="w-3.5 h-3.5 text-indigo-500" />
+                <span>
+                  Market Skill Gaps for {targetRole || 'Target Role'}
+                  {relevantJobsCount > 0 ? ` (${relevantJobsCount} matched roles)` : ''}
+                </span>
+              </span>
+              {marketLoading && (
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                  Scanning catalogue...
+                </span>
+              )}
+            </div>
+
+            {marketGaps.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {marketGaps.map((gap) => (
+                  <div
+                    key={gap.skillId}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-700"
+                  >
+                    <span>
+                      {gap.displayName}{' '}
+                      <span className="text-[10px] text-slate-400">({gap.frequency})</span>
+                    </span>
+                    {onAddLearningGoals && (
+                      <button
+                        type="button"
+                        disabled={gap.alreadyInGoals}
+                        onClick={() => handleQueueSkillToGoals(gap.displayName)}
+                        className="px-1.5 py-0.5 bg-amber-50 hover:bg-amber-100 disabled:bg-slate-100 disabled:text-slate-400 text-amber-800 border border-amber-200 disabled:border-slate-200 rounded text-[10px] font-bold cursor-pointer disabled:cursor-default"
+                      >
+                        {gap.alreadyInGoals ? 'In Goals' : '+ Learning Goal'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {marketNote && <p className="text-[11px] text-slate-500">{marketNote}</p>}
           </div>
         )}
 
@@ -354,14 +560,29 @@ export default function RoadmapView({
                         <span>Competencies Targeted</span>
                       </h6>
                       <div className="flex flex-wrap gap-1.5">
-                        {phase.skillsToLearn.map((s, idx) => (
-                          <span
-                            key={idx}
-                            className="px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 text-xs font-medium border border-slate-100"
-                          >
-                            {s}
-                          </span>
-                        ))}
+                        {phase.skillsToLearn.map((s, idx) => {
+                          const canQueue =
+                            Boolean(onAddLearningGoals) &&
+                            !possessedOrGoalKeys.has(s.trim().toLowerCase());
+                          return (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-50 text-slate-600 text-xs font-medium border border-slate-100"
+                            >
+                              <span>{s}</span>
+                              {canQueue && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQueueSkillToGoals(s)}
+                                  className="px-1 py-0.25 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded text-[10px] font-bold cursor-pointer"
+                                  title="Add to Learning Goals (separate from possessed skills)"
+                                >
+                                  + Goal
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })}
                       </div>
                     </div>
 

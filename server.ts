@@ -3,6 +3,8 @@ import path from 'path';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import { createAiClient } from './server/aiClient.ts';
+import { createAiRouter } from './server/aiRoutes.ts';
 
 dotenv.config();
 
@@ -45,6 +47,13 @@ if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
   console.log('No GEMINI_API_KEY found or default value loaded. Running on fallback simulation mode.');
 }
 
+function normalizeStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean);
+}
+
 // 1. Career Roadmap Generation Route
 app.post('/api/ai/roadmap', async (req, res) => {
   if (!ai) {
@@ -54,14 +63,61 @@ app.post('/api/ai/roadmap', async (req, res) => {
     });
   }
 
-  const { role, currentSkills, experienceLevel } = req.body;
+  const {
+    role,
+    currentSkills,
+    experienceLevel,
+    learningGoals,
+    marketMissingSkills,
+    canonicalSkills,
+    careerPrediction,
+  } = req.body ?? {};
+
+  const safeCurrentSkills = normalizeStringList(currentSkills);
+  const safeLearningGoals = normalizeStringList(learningGoals);
+  const safeMarketMissing = normalizeStringList(marketMissingSkills);
+  const safeCanonicalSkills = normalizeStringList(canonicalSkills);
+  const topPrediction =
+    careerPrediction &&
+    typeof careerPrediction === 'object' &&
+    Array.isArray((careerPrediction as any).predictions) &&
+    (careerPrediction as any).predictions.length > 0
+      ? (careerPrediction as any).predictions[0]
+      : null;
 
   try {
-    const prompt = `Generate a highly structured professional development roadmap for someone targeting the role of: "${role}".
-    Their current pre-existing skills are: [${currentSkills ? currentSkills.join(', ') : 'none'}].
-    Their level of familiarity: "${experienceLevel}".
-    
-    Structure the response according to the schema. Make sure resources have titles and types ('course' or 'book'). Ensure exactly 3 sequential phases with actionable, quantitative tasks.`;
+    const contextSections = [
+      `Target role: "${role}".`,
+      `Experience level: "${experienceLevel}".`,
+      `Possessed candidate skills (already acquired — build on top of these rather than re-teaching basics): [${safeCurrentSkills.length > 0 ? safeCurrentSkills.join(', ') : 'none'}].`,
+    ];
+
+    if (safeCanonicalSkills.length > 0) {
+      contextSections.push(
+        `Recognized canonical taxonomy skills: [${safeCanonicalSkills.join(', ')}].`
+      );
+    }
+    if (safeLearningGoals.length > 0) {
+      contextSections.push(
+        `Explicit user learning goals (not yet acquired — prioritize structured learning milestones and resources for these): [${safeLearningGoals.join(', ')}].`
+      );
+    }
+    if (safeMarketMissing.length > 0) {
+      contextSections.push(
+        `High-demand missing skills from matched job postings for this target role (address high-impact gaps across phases): [${safeMarketMissing.join(', ')}].`
+      );
+    }
+    if (topPrediction?.career_category_id) {
+      const scoreText =
+        typeof topPrediction.score === 'number'
+          ? ` (normalized score ${topPrediction.score.toFixed(2)})`
+          : '';
+      contextSections.push(
+        `ML career classification signal from resume: "${topPrediction.career_category_id}"${scoreText}. Use this only as alignment context while keeping the roadmap focused on "${role}".`
+      );
+    }
+
+    const prompt = `Generate a highly structured professional development roadmap.\n${contextSections.join('\n')}\n\nStructure the response according to the schema. Make sure resources have titles and types ('course' or 'book'). Ensure exactly 3 sequential phases with actionable, quantitative tasks.`;
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.5-flash',
@@ -256,6 +312,11 @@ app.post('/api/ai/interview', async (req, res) => {
     return res.status(500).json({ success: false, message: error.message });
   }
 });
+
+// 4. Python FastAPI AI Service Proxy Routes (NLP, Career Models, Job Catalogue)
+const aiServiceClient = createAiClient();
+console.log(`Configured Python AI Service proxy target: ${aiServiceClient.baseUrl}`);
+app.use(createAiRouter(aiServiceClient));
 
 // Vite middleware or Static distribution setup
 async function startServer() {

@@ -1,0 +1,185 @@
+{
+  "dataset_version": "careerai_jobs_v1",
+  "source_name": "linkedin",
+  "raw_input": "raw/scraped_jobs.json",
+  "min_description_chars": 50,
+  "language_detection": {
+    "method": "english_stopword_ratio",
+    "min_tokens": 12,
+    "min_stopword_ratio": 0.1,
+    "undetermined_tag": "und"
+  },
+  "experience_level_map": {
+    "Not Applicable": "unknown",
+    "Entry level": "entry_level",
+    "Internship": "entry_level",
+    "Associate": "junior",
+    "Mid-Senior level": "mid_level",
+    "Director": "lead",
+    "Executive": "lead"
+  },
+  "category_rules": {
+    "ai_ml_engineer": [
+      "\\bmachine learning\\b",
+      "\\bml engineer\\b",
+      "\\bai[ /-]*ml\\b",
+      "\\bai engineer\\b",
+      "\\bartificial intelligence\\b",
+      "\\bdata scientist\\b",
+      "\\bdata science\\b",
+      "\\bdeep learning\\b",
+      "\\bgen(?:erative)? ?ai\\b",
+      "\\bllm\\b",
+      "\\bnlp\\b",
+      "\\bcomputer vision\\b",
+      "\\bmlops\\b",
+      "\\bapplied scientist\\b"
+    ],
+    "data_analyst": [
+      "\\bdata analy(?:st|sts|tics)\\b",
+      "\\bbusiness intelligence\\b",
+      "\\bbi (?:analyst|developer)\\b",
+      "\\breporting analyst\\b",
+      "\\banalytics analyst\\b"
+    ],
+    "ux_ui_designer": [
+      "\\bux\\b",
+      "\\bui/ux\\b",
+      "\\buser experience\\b",
+      "\\buser interface designer\\b",
+      "\\bui designer\\b",
+      "\\bproduct designer\\b",
+      "\\binteraction designer\\b",
+      "\\bvisual designer\\b"
+    ],
+    "product_manager": [
+      "\\bproduct (?:manager|owner|management|lead)\\b"
+    ],
+    "consultant": [
+      "\\bconsultants?\\b",
+      "\\bconsulting\\b"
+    ],
+    "finance_associate": [
+      "\\bfinance\\b",
+      "\\bfinancial\\b",
+      "\\baccountants?\\b",
+      "\\baccounting\\b",
+      "\\baccounts (?:payable|receivable)\\b",
+      "\\bauditor\\b",
+      "\\binternal audit\\b",
+      "\\btreasury\\b",
+      "\\bfp\\s*&\\s*a\\b",
+      "\\btax\\b",
+      "\\bpayroll\\b",
+      "\\bcfo\\b"
+    ],
+    "software_engineer": [
+      "\\bsoftware (?:engineers?|developers?|development|engineering|dev)\\b",
+      "\\b(?:sde|sdet|swe)\\b",
+      "^(?:(?:senior|sr\\.?|lead|junior|jr\\.?|associate|principal|staff)\\s+)*developers?(?:\\s+l\\d)?$",
+      "(?=.*\\b(?:backend|back-end|back end|front ?-? ?end|full[ -]?stack|fullstack|web(?:site)?|mobile|android|ios|java|python|react(?:\\.?js)?|angular|node(?:\\.?js)?|golang|php|ruby|javascript|typescript|flutter|salesforce|application|app|api|ui)\\b)(?=.*\\b(?:developers?|engineers?|programmers?|development)\\b)",
+      "(?=.*(?:\\.net|dotnet|c\\+\\+|c#))(?=.*\\b(?:developers?|engineers?|programmers?)\\b)"
+    ]
+  },
+  "category_precedence_overrides": [
+    {
+      "winner": "ai_ml_engineer",
+      "over": [
+        "software_engineer"
+      ],
+      "note": "A title naming ML/AI plus a generic engineering word is an ML role."
+    },
+    {
+      "winner": "product_manager",
+      "over": [
+        "ai_ml_engineer",
+        "data_analyst",
+        "software_engineer",
+        "finance_associate"
+      ],
+      "note": "Head-noun rule: in e.g. 'Technical Product Manager, LLM/ML Domain' the role is product management; the other term names the domain."
+    }
+  ],
+  "skill_matching": {
+    "text_fields": [
+      "title",
+      "description"
+    ],
+    "skip_aliases": [
+      "dl",
+      "ts",
+      "node",
+      "js",
+      "ml",
+      "excel"
+    ],
+    "custom_patterns": {
+      "excel": "(?:\\bMicrosoft Excel\\b|\\bMS Excel\\b|\\bExcel\\b(?!\\s+(?:in|at|as|on)\\b))",
+      "react": "(?:\\bReact(?:\\.js|js)?\\b(?!\\s+(?:to|quickly|swiftly|fast)\\b)|(?i:\\breact\\.?js\\b))",
+      "machine_learning": "(?:(?i:\\bmachine learning\\b)|\\bML\\b)",
+      "deep_learning": "(?i:\\bdeep learning\\b)",
+      "typescript": "(?i:\\btypescript\\b)",
+      "javascript": "(?:(?i:\\bjavascript\\b)|\\bJS\\b)",
+      "node_js": "(?i:\\bnode\\.?js\\b)"
+    }
+  },
+  "taxonomy_gap_probe_terms": [
+    "java",
+    "c++",
+    "c#",
+    "aws",
+    "azure",
+    "gcp",
+    "docker",
+    "kubernetes",
+    "git",
+    "linux",
+    "tensorflow",
+    "pytorch",
+    "scikit-learn",
+    "pandas",
+    "numpy",
+    "spark",
+    "hadoop",
+    "tableau",
+    "figma",
+    "jira",
+    "agile",
+    "scrum",
+    "mongodb",
+    "mysql",
+    "rest api",
+    "microservices",
+    "angular",
+    "vue",
+    "spring boot",
+    "golang",
+    "php",
+    "ruby",
+    "kotlin",
+    "swift",
+    "flutter",
+    "ci/cd",
+    "terraform",
+    "salesforce",
+    "sap",
+    "leadership",
+    "stakeholder management",
+    "problem solving",
+    "teamwork"
+  ],
+  "category_suppression_patterns": {
+    "consultant": [
+      "\\bsales\\b",
+      "\\brecruit\\w*",
+      "\\bsupport\\b",
+      "\\bproduct consultant\\b",
+      "\\b(?:data|software|cloud|devops)\\s+engineer\\b"
+    ],
+    "finance_associate": [
+      "\\bsales\\b",
+      "\\b(?:new|used) car finance\\b",
+      "\\bmotors finance\\b"
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "candidate_skills": [
+    "python",
+    "postgresql",
+    "machine_learning",
+    "typescript",
+    "power_bi"
+  ],
+  "required_skills": [
+    "python",
+    "sql",
+    "deep_learning",
+    "data_visualization",
+    "communication"
+  ],
+  "include_semantic_relations": true
+}

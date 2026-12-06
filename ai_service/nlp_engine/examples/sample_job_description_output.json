@@ -1,0 +1,80 @@
+{
+  "document_id": "synthetic_jd_001",
+  "extracted_skills": [
+    {
+      "skill_id": "python",
+      "canonical_name": "Python",
+      "matched_text": "Python",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Required skills: Python, SQL, Machine Learning, Deep Learning, Data Visualization, PowerBI, Communication, and AWS or Kubernetes experience.",
+      "start_char": 80,
+      "end_char": 86
+    },
+    {
+      "skill_id": "sql",
+      "canonical_name": "SQL",
+      "matched_text": "SQL",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Required skills: Python, SQL, Machine Learning, Deep Learning, Data Visualization, PowerBI, Communication, and AWS or Kubernetes experience.",
+      "start_char": 88,
+      "end_char": 91
+    },
+    {
+      "skill_id": "machine_learning",
+      "canonical_name": "Machine Learning",
+      "matched_text": "Machine Learning",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Required skills: Python, SQL, Machine Learning, Deep Learning, Data Visualization, PowerBI, Communication, and AWS or Kubernetes experience.",
+      "start_char": 93,
+      "end_char": 109
+    },
+    {
+      "skill_id": "deep_learning",
+      "canonical_name": "Deep Learning",
+      "matched_text": "Deep Learning",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Required skills: Python, SQL, Machine Learning, Deep Learning, Data Visualization, PowerBI, Communication, and AWS or Kubernetes experience.",
+      "start_char": 111,
+      "end_char": 124
+    },
+    {
+      "skill_id": "data_visualization",
+      "canonical_name": "Data Visualization",
+      "matched_text": "Data Visualization",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Required skills: Python, SQL, Machine Learning, Deep Learning, Data Visualization, PowerBI, Communication, and AWS or Kubernetes experience.",
+      "start_char": 126,
+      "end_char": 144
+    },
+    {
+      "skill_id": "power_bi",
+      "canonical_name": "Power BI",
+      "matched_text": "PowerBI",
+      "match_type": "alias",
+      "confidence": 0.95,
+      "evidence": "Required skills: Python, SQL, Machine Learning, Deep Learning, Data Visualization, PowerBI, Communication, and AWS or Kubernetes experience.",
+      "start_char": 146,
+      "end_char": 153
+    },
+    {
+      "skill_id": "communication",
+      "canonical_name": "Communication",
+      "matched_text": "Communication",
+      "match_type": "exact",
+      "confidence": 1.0,
+      "evidence": "Required skills: Python, SQL, Machine Learning, Deep Learning, Data Visualization, PowerBI, Communication, and AWS or Kubernetes experience.",
+      "start_char": 155,
+      "end_char": 168
+    }
+  ],
+  "unmapped_terms": [
+    "Kubernetes",
+    "AWS"
+  ],
+  "pipeline_version": "nlp_engine-1.0.0"
+}

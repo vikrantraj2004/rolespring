@@ -1,0 +1,43 @@
+{
+  "model_name": "tfidf_logistic_regression",
+  "model_version": "1.0.0",
+  "preprocessing": {
+    "text_cleaner": "preprocessing/text.py:clean_text",
+    "tfidf": {
+      "ngram_range": [
+        1,
+        2
+      ],
+      "sublinear_tf": true,
+      "max_features": 20000
+    }
+  },
+  "hyperparameters": {
+    "C": 5.0
+  },
+  "trained_categories": [
+    "ai_ml_engineer",
+    "consultant",
+    "data_analyst",
+    "finance_associate",
+    "product_manager",
+    "software_engineer"
+  ],
+  "missing_categories": [
+    "ux_ui_designer"
+  ],
+  "score_type": "normalized_score",
+  "artifact_file": "traditional_model.joblib",
+  "training_environment": {
+    "python": "3.12.2",
+    "numpy": "2.1.1",
+    "pandas": "2.2.3",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.9.1",
+    "torch": "2.4.1",
+    "joblib": "1.4.2",
+    "jsonschema": "4.23.0",
+    "matplotlib": "3.11.2",
+    "seaborn": "0.13.2"
+  }
+}

@@ -1,0 +1,853 @@
+{
+  "dataset": "ai_service/data_pipeline/outputs/jobs_clean.jsonl",
+  "dataset_is_synthetic": false,
+  "total_records": 906,
+  "class_counts": {
+    "software_engineer": 644,
+    "ai_ml_engineer": 55,
+    "product_manager": 76,
+    "data_analyst": 23,
+    "ux_ui_designer": 0,
+    "consultant": 5,
+    "finance_associate": 103
+  },
+  "active_categories": [
+    "software_engineer",
+    "ai_ml_engineer",
+    "product_manager",
+    "data_analyst",
+    "consultant",
+    "finance_associate"
+  ],
+  "missing_categories": [
+    "ux_ui_designer"
+  ],
+  "train_records": 679,
+  "test_records": 227,
+  "bilstm_train_records": 509,
+  "bilstm_valid_records": 170,
+  "random_seed": 42,
+  "training_environment": {
+    "python": "3.12.2",
+    "numpy": "2.1.1",
+    "pandas": "2.2.3",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.9.1",
+    "torch": "2.4.1",
+    "joblib": "1.4.2",
+    "jsonschema": "4.23.0",
+    "matplotlib": "3.11.2",
+    "seaborn": "0.13.2"
+  },
+  "selection_methodology": {
+    "intra_family_tuning": "Hyperparameters within each traditional ML family (Logistic Regression, Multinomial Naive Bayes, Linear SVM) were selected via 3-fold StratifiedKFold cross-validation on the training split only. BiLSTM checkpoint selection used an internal 75/25 stratified validation split inside the training split.",
+    "cross_family_comparison": "All four candidate models were evaluated on the identical 25% held-out test split to identify the strongest model family (tfidf_linear_svm). Because this same test split was used to compare and select the winning model across families, its scores should be treated as comparative benchmark metrics rather than an independent post-selection generalization estimate."
+  },
+  "cv_experiments": {
+    "traditional": {
+      "best_params": {
+        "C": 5.0
+      },
+      "best_cv_macro_f1": 0.7105160012474521,
+      "best_cv_accuracy": 0.9455056982833678,
+      "cv_folds": 3,
+      "trials": [
+        {
+          "params": {
+            "C": 0.5
+          },
+          "cv_macro_f1": 0.7000066517879011,
+          "cv_accuracy": 0.939618988213585
+        },
+        {
+          "params": {
+            "C": 1.0
+          },
+          "cv_macro_f1": 0.7055177263786119,
+          "cv_accuracy": 0.9425623432484764
+        },
+        {
+          "params": {
+            "C": 2.0
+          },
+          "cv_macro_f1": 0.7088942716372144,
+          "cv_accuracy": 0.9440372695021638
+        },
+        {
+          "params": {
+            "C": 5.0
+          },
+          "cv_macro_f1": 0.7105160012474521,
+          "cv_accuracy": 0.9455056982833678
+        }
+      ]
+    },
+    "naive_bayes": {
+      "best_params": {
+        "alpha": 0.1,
+        "fit_prior": false
+      },
+      "best_cv_macro_f1": 0.5650329093976206,
+      "best_cv_accuracy": 0.9042792353774382,
+      "cv_folds": 3,
+      "trials": [
+        {
+          "params": {
+            "alpha": 0.1,
+            "fit_prior": true
+          },
+          "cv_macro_f1": 0.4662746807759642,
+          "cv_accuracy": 0.8689394825412915
+        },
+        {
+          "params": {
+            "alpha": 0.25,
+            "fit_prior": true
+          },
+          "cv_macro_f1": 0.32023154869432124,
+          "cv_accuracy": 0.7982274895065821
+        },
+        {
+          "params": {
+            "alpha": 0.5,
+            "fit_prior": true
+          },
+          "cv_macro_f1": 0.21742273078727734,
+          "cv_accuracy": 0.7466960352422908
+        },
+        {
+          "params": {
+            "alpha": 1.0,
+            "fit_prior": true
+          },
+          "cv_macro_f1": 0.17752188874084993,
+          "cv_accuracy": 0.7260795550530844
+        },
+        {
+          "params": {
+            "alpha": 0.1,
+            "fit_prior": false
+          },
+          "cv_macro_f1": 0.5650329093976206,
+          "cv_accuracy": 0.9042792353774382
+        },
+        {
+          "params": {
+            "alpha": 0.5,
+            "fit_prior": false
+          },
+          "cv_macro_f1": 0.3131452687439078,
+          "cv_accuracy": 0.7938222031629696
+        }
+      ]
+    },
+    "svm": {
+      "best_params": {
+        "C": 2.0
+      },
+      "best_cv_macro_f1": 0.7151638944204072,
+      "best_cv_accuracy": 0.9425623432484763,
+      "cv_folds": 3,
+      "trials": [
+        {
+          "params": {
+            "C": 0.25
+          },
+          "cv_macro_f1": 0.7015399892959717,
+          "cv_accuracy": 0.9381440619598976
+        },
+        {
+          "params": {
+            "C": 0.5
+          },
+          "cv_macro_f1": 0.7086174546665908,
+          "cv_accuracy": 0.9410939144672722
+        },
+        {
+          "params": {
+            "C": 1.0
+          },
+          "cv_macro_f1": 0.7128250397764767,
+          "cv_accuracy": 0.9440437669746468
+        },
+        {
+          "params": {
+            "C": 2.0
+          },
+          "cv_macro_f1": 0.7151638944204072,
+          "cv_accuracy": 0.9425623432484763
+        }
+      ]
+    }
+  },
+  "summary": [
+    {
+      "model_key": "traditional",
+      "model": "tfidf_logistic_regression",
+      "accuracy": 0.9647577092511013,
+      "macro_precision": 0.7809527775794644,
+      "macro_recall": 0.7621317787221678,
+      "macro_f1": 0.7696974783931306,
+      "weighted_f1": 0.9625366656203661
+    },
+    {
+      "model_key": "naive_bayes",
+      "model": "tfidf_naive_bayes",
+      "accuracy": 0.933920704845815,
+      "macro_precision": 0.7537544151213741,
+      "macro_recall": 0.6370455123315535,
+      "macro_f1": 0.6439923149470852,
+      "weighted_f1": 0.9248721138230143
+    },
+    {
+      "model_key": "svm",
+      "model": "tfidf_linear_svm",
+      "accuracy": 0.9779735682819384,
+      "macro_precision": 0.8183797909407665,
+      "macro_recall": 0.7698412698412698,
+      "macro_f1": 0.7904705171371837,
+      "weighted_f1": 0.9750018883058531
+    },
+    {
+      "model_key": "bilstm",
+      "model": "bilstm_text_classifier",
+      "accuracy": 0.947136563876652,
+      "macro_precision": 0.7634748102139407,
+      "macro_recall": 0.7091097308488612,
+      "macro_f1": 0.7219255655037764,
+      "weighted_f1": 0.9434825868062995
+    }
+  ],
+  "best_by_macro_f1": "tfidf_linear_svm",
+  "best_by_accuracy": "tfidf_linear_svm",
+  "traditional": {
+    "accuracy": 0.9647577092511013,
+    "macro_precision": 0.7809527775794644,
+    "macro_recall": 0.7621317787221678,
+    "macro_f1": 0.7696974783931306,
+    "weighted_precision": 0.9614748426080647,
+    "weighted_recall": 0.9647577092511013,
+    "weighted_f1": 0.9625366656203661,
+    "labels": [
+      "software_engineer",
+      "ai_ml_engineer",
+      "product_manager",
+      "data_analyst",
+      "consultant",
+      "finance_associate"
+    ],
+    "confusion_matrix": [
+      [
+        159,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        12,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1,
+        17,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        5,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        26
+      ]
+    ],
+    "per_category": {
+      "software_engineer": {
+        "precision": 0.9875776397515528,
+        "recall": 0.9875776397515528,
+        "f1": 0.9875776397515528,
+        "support": 161
+      },
+      "ai_ml_engineer": {
+        "precision": 0.8571428571428571,
+        "recall": 0.8571428571428571,
+        "f1": 0.8571428571428571,
+        "support": 14
+      },
+      "product_manager": {
+        "precision": 0.9444444444444444,
+        "recall": 0.8947368421052632,
+        "f1": 0.918918918918919,
+        "support": 19
+      },
+      "data_analyst": {
+        "precision": 1.0,
+        "recall": 0.8333333333333334,
+        "f1": 0.9090909090909091,
+        "support": 6
+      },
+      "consultant": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "finance_associate": {
+        "precision": 0.896551724137931,
+        "recall": 1.0,
+        "f1": 0.9454545454545454,
+        "support": 26
+      }
+    },
+    "classification_report": {
+      "software_engineer": {
+        "precision": 0.9875776397515528,
+        "recall": 0.9875776397515528,
+        "f1-score": 0.9875776397515528,
+        "support": 161.0
+      },
+      "ai_ml_engineer": {
+        "precision": 0.8571428571428571,
+        "recall": 0.8571428571428571,
+        "f1-score": 0.8571428571428571,
+        "support": 14.0
+      },
+      "product_manager": {
+        "precision": 0.9444444444444444,
+        "recall": 0.8947368421052632,
+        "f1-score": 0.918918918918919,
+        "support": 19.0
+      },
+      "data_analyst": {
+        "precision": 1.0,
+        "recall": 0.8333333333333334,
+        "f1-score": 0.9090909090909091,
+        "support": 6.0
+      },
+      "consultant": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "finance_associate": {
+        "precision": 0.896551724137931,
+        "recall": 1.0,
+        "f1-score": 0.9454545454545454,
+        "support": 26.0
+      },
+      "accuracy": 0.9647577092511013,
+      "macro avg": {
+        "precision": 0.7809527775794644,
+        "recall": 0.7621317787221678,
+        "f1-score": 0.7696974783931306,
+        "support": 227.0
+      },
+      "weighted avg": {
+        "precision": 0.9614748426080647,
+        "recall": 0.9647577092511013,
+        "f1-score": 0.9625366656203661,
+        "support": 227.0
+      }
+    },
+    "model_name": "tfidf_logistic_regression"
+  },
+  "naive_bayes": {
+    "accuracy": 0.933920704845815,
+    "macro_precision": 0.7537544151213741,
+    "macro_recall": 0.6370455123315535,
+    "macro_f1": 0.6439923149470852,
+    "weighted_precision": 0.9339295949061,
+    "weighted_recall": 0.933920704845815,
+    "weighted_f1": 0.9248721138230143,
+    "labels": [
+      "software_engineer",
+      "ai_ml_engineer",
+      "product_manager",
+      "data_analyst",
+      "consultant",
+      "finance_associate"
+    ],
+    "confusion_matrix": [
+      [
+        157,
+        2,
+        1,
+        0,
+        0,
+        1
+      ],
+      [
+        3,
+        11,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        17,
+        0,
+        0,
+        2
+      ],
+      [
+        2,
+        0,
+        1,
+        1,
+        0,
+        2
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        26
+      ]
+    ],
+    "per_category": {
+      "software_engineer": {
+        "precision": 0.9691358024691358,
+        "recall": 0.9751552795031055,
+        "f1": 0.9721362229102167,
+        "support": 161
+      },
+      "ai_ml_engineer": {
+        "precision": 0.8461538461538461,
+        "recall": 0.7857142857142857,
+        "f1": 0.8148148148148148,
+        "support": 14
+      },
+      "product_manager": {
+        "precision": 0.8947368421052632,
+        "recall": 0.8947368421052632,
+        "f1": 0.8947368421052632,
+        "support": 19
+      },
+      "data_analyst": {
+        "precision": 1.0,
+        "recall": 0.16666666666666666,
+        "f1": 0.2857142857142857,
+        "support": 6
+      },
+      "consultant": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "finance_associate": {
+        "precision": 0.8125,
+        "recall": 1.0,
+        "f1": 0.896551724137931,
+        "support": 26
+      }
+    },
+    "classification_report": {
+      "software_engineer": {
+        "precision": 0.9691358024691358,
+        "recall": 0.9751552795031055,
+        "f1-score": 0.9721362229102167,
+        "support": 161.0
+      },
+      "ai_ml_engineer": {
+        "precision": 0.8461538461538461,
+        "recall": 0.7857142857142857,
+        "f1-score": 0.8148148148148148,
+        "support": 14.0
+      },
+      "product_manager": {
+        "precision": 0.8947368421052632,
+        "recall": 0.8947368421052632,
+        "f1-score": 0.8947368421052632,
+        "support": 19.0
+      },
+      "data_analyst": {
+        "precision": 1.0,
+        "recall": 0.16666666666666666,
+        "f1-score": 0.2857142857142857,
+        "support": 6.0
+      },
+      "consultant": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "finance_associate": {
+        "precision": 0.8125,
+        "recall": 1.0,
+        "f1-score": 0.896551724137931,
+        "support": 26.0
+      },
+      "accuracy": 0.933920704845815,
+      "macro avg": {
+        "precision": 0.7537544151213741,
+        "recall": 0.6370455123315535,
+        "f1-score": 0.6439923149470852,
+        "support": 227.0
+      },
+      "weighted avg": {
+        "precision": 0.9339295949061,
+        "recall": 0.933920704845815,
+        "f1-score": 0.9248721138230143,
+        "support": 227.0
+      }
+    },
+    "model_name": "tfidf_naive_bayes"
+  },
+  "svm": {
+    "accuracy": 0.9779735682819384,
+    "macro_precision": 0.8183797909407665,
+    "macro_recall": 0.7698412698412698,
+    "macro_f1": 0.7904705171371837,
+    "weighted_precision": 0.9744393620776989,
+    "weighted_recall": 0.9779735682819384,
+    "weighted_f1": 0.9750018883058531,
+    "labels": [
+      "software_engineer",
+      "ai_ml_engineer",
+      "product_manager",
+      "data_analyst",
+      "consultant",
+      "finance_associate"
+    ],
+    "confusion_matrix": [
+      [
+        161,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        11,
+        0,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        19,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        5,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        26
+      ]
+    ],
+    "per_category": {
+      "software_engineer": {
+        "precision": 0.9817073170731707,
+        "recall": 1.0,
+        "f1": 0.9907692307692307,
+        "support": 161
+      },
+      "ai_ml_engineer": {
+        "precision": 1.0,
+        "recall": 0.7857142857142857,
+        "f1": 0.88,
+        "support": 14
+      },
+      "product_manager": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "support": 19
+      },
+      "data_analyst": {
+        "precision": 1.0,
+        "recall": 0.8333333333333334,
+        "f1": 0.9090909090909091,
+        "support": 6
+      },
+      "consultant": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "finance_associate": {
+        "precision": 0.9285714285714286,
+        "recall": 1.0,
+        "f1": 0.9629629629629629,
+        "support": 26
+      }
+    },
+    "classification_report": {
+      "software_engineer": {
+        "precision": 0.9817073170731707,
+        "recall": 1.0,
+        "f1-score": 0.9907692307692307,
+        "support": 161.0
+      },
+      "ai_ml_engineer": {
+        "precision": 1.0,
+        "recall": 0.7857142857142857,
+        "f1-score": 0.88,
+        "support": 14.0
+      },
+      "product_manager": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 19.0
+      },
+      "data_analyst": {
+        "precision": 1.0,
+        "recall": 0.8333333333333334,
+        "f1-score": 0.9090909090909091,
+        "support": 6.0
+      },
+      "consultant": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "finance_associate": {
+        "precision": 0.9285714285714286,
+        "recall": 1.0,
+        "f1-score": 0.9629629629629629,
+        "support": 26.0
+      },
+      "accuracy": 0.9779735682819384,
+      "macro avg": {
+        "precision": 0.8183797909407665,
+        "recall": 0.7698412698412698,
+        "f1-score": 0.7904705171371837,
+        "support": 227.0
+      },
+      "weighted avg": {
+        "precision": 0.9744393620776989,
+        "recall": 0.9779735682819384,
+        "f1-score": 0.9750018883058531,
+        "support": 227.0
+      }
+    },
+    "model_name": "tfidf_linear_svm"
+  },
+  "bilstm": {
+    "accuracy": 0.947136563876652,
+    "macro_precision": 0.7634748102139407,
+    "macro_recall": 0.7091097308488612,
+    "macro_f1": 0.7219255655037764,
+    "weighted_precision": 0.9447556114956995,
+    "weighted_recall": 0.947136563876652,
+    "weighted_f1": 0.9434825868062995,
+    "labels": [
+      "software_engineer",
+      "ai_ml_engineer",
+      "product_manager",
+      "data_analyst",
+      "consultant",
+      "finance_associate"
+    ],
+    "confusion_matrix": [
+      [
+        156,
+        4,
+        1,
+        0,
+        0,
+        0
+      ],
+      [
+        2,
+        11,
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        19,
+        0,
+        0,
+        0
+      ],
+      [
+        3,
+        0,
+        0,
+        3,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        0,
+        26
+      ]
+    ],
+    "per_category": {
+      "software_engineer": {
+        "precision": 0.968944099378882,
+        "recall": 0.968944099378882,
+        "f1": 0.968944099378882,
+        "support": 161
+      },
+      "ai_ml_engineer": {
+        "precision": 0.7333333333333333,
+        "recall": 0.7857142857142857,
+        "f1": 0.7586206896551724,
+        "support": 14
+      },
+      "product_manager": {
+        "precision": 0.95,
+        "recall": 1.0,
+        "f1": 0.9743589743589743,
+        "support": 19
+      },
+      "data_analyst": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1": 0.6666666666666666,
+        "support": 6
+      },
+      "consultant": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "support": 1
+      },
+      "finance_associate": {
+        "precision": 0.9285714285714286,
+        "recall": 1.0,
+        "f1": 0.9629629629629629,
+        "support": 26
+      }
+    },
+    "classification_report": {
+      "software_engineer": {
+        "precision": 0.968944099378882,
+        "recall": 0.968944099378882,
+        "f1-score": 0.968944099378882,
+        "support": 161.0
+      },
+      "ai_ml_engineer": {
+        "precision": 0.7333333333333333,
+        "recall": 0.7857142857142857,
+        "f1-score": 0.7586206896551724,
+        "support": 14.0
+      },
+      "product_manager": {
+        "precision": 0.95,
+        "recall": 1.0,
+        "f1-score": 0.9743589743589743,
+        "support": 19.0
+      },
+      "data_analyst": {
+        "precision": 1.0,
+        "recall": 0.5,
+        "f1-score": 0.6666666666666666,
+        "support": 6.0
+      },
+      "consultant": {
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1-score": 0.0,
+        "support": 1.0
+      },
+      "finance_associate": {
+        "precision": 0.9285714285714286,
+        "recall": 1.0,
+        "f1-score": 0.9629629629629629,
+        "support": 26.0
+      },
+      "accuracy": 0.947136563876652,
+      "macro avg": {
+        "precision": 0.7634748102139407,
+        "recall": 0.7091097308488612,
+        "f1-score": 0.7219255655037764,
+        "support": 227.0
+      },
+      "weighted avg": {
+        "precision": 0.9447556114956995,
+        "recall": 0.947136563876652,
+        "f1-score": 0.9434825868062995,
+        "support": 227.0
+      }
+    },
+    "model_name": "bilstm_text_classifier"
+  },
+  "note": "Genuine dataset evaluation over active categories present in the dataset. Categories with 0 records excluded from active label metrics: ['ux_ui_designer'].",
+  "dataset_path_note": "The original report contained a machine-specific path. The path has been normalized to the canonical RoleSpring dataset location. The project owner confirmed that the Kaggle-derived dataset supplied to the team was used for this training run; the existing model artifacts and metrics have not been regenerated."
+}

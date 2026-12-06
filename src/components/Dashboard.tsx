@@ -1,234 +1,226 @@
 import { useState } from 'react';
 import { motion } from 'motion/react';
-import { User } from '../types';
+import type { CareerPredictionResponse, NlpOutput, User } from '../types';
 import RoadmapView from './RoadmapView';
 import ResumeAnalyzer from './ResumeAnalyzer';
 import InterviewPrep from './InterviewPrep';
 import JobExplorer from './JobExplorer';
-import { LogOut, Compass, FileText, Laptop, Search, User as UserIcon, Sparkles, TrendingUp, Award, Clock } from 'lucide-react';
+import { mergeLearningGoals, promoteAcquiredSkill } from './jobExplorerUtils';
+import { mergeCandidateSkills } from './resumeAnalyzerUtils';
+import Overview, { type TabType } from './Overview';
+import { LogOut } from 'lucide-react';
 
 interface DashboardProps {
   user: User;
   onLogout: () => void;
 }
 
-type TabType = 'roadmap' | 'resume' | 'interview' | 'jobs';
-
 export default function Dashboard({ user, onLogout }: DashboardProps) {
-  const [activeTab, setActiveTab] = useState<TabType>('roadmap');
+  const [activeTab, setActiveTab] = useState<TabType>('overview');
   const [targetRole, setTargetRole] = useState(user.targetRole || 'Software Engineer');
   const [skills, setSkills] = useState<string[]>(user.skills || []);
+  const [learningGoals, setLearningGoals] = useState<string[]>([]);
+  const [resumeNlpResult, setResumeNlpResult] = useState<NlpOutput | null>(null);
+  const [resumeCareerPrediction, setResumeCareerPrediction] =
+    useState<CareerPredictionResponse | null>(null);
   const [completedGoalsCount, setCompletedGoalsCount] = useState(3);
   const [practiceRuns, setPracticeRuns] = useState(2);
 
   // Dynamic calculations based on active state
   const dynamicMatchLevel = Math.min(100, Math.max(50, 50 + skills.length * 7));
 
+  const handleAddSkills = (newSkills: string[]) => {
+    setSkills((prev) => mergeCandidateSkills(prev, newSkills).merged);
+  };
+
+  const handleAddLearningGoals = (targetSkills: string[]) => {
+    setLearningGoals((prev) => mergeLearningGoals(skills, prev, targetSkills).mergedGoals);
+  };
+
+  const handleMarkGoalAcquired = (skillName: string) => {
+    const { nextSkills, nextGoals } = promoteAcquiredSkill(skills, learningGoals, skillName);
+    setSkills(nextSkills);
+    setLearningGoals(nextGoals);
+  };
+
+  const handleRemoveLearningGoal = (skillName: string) => {
+    const key = skillName.trim().toLowerCase();
+    setLearningGoals((prev) => prev.filter((g) => g.trim().toLowerCase() !== key));
+  };
+
+  const tabs: { id: TabType; label: string }[] = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'roadmap', label: 'Roadmap' },
+    { id: 'resume', label: 'Resume' },
+    { id: 'interview', label: 'Mock Prep' },
+    { id: 'jobs', label: 'Job Matcher' },
+  ];
+
+  const initials = user.name
+    .split(' ')
+    .map((n) => n[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  const stats = [
+    { label: 'Target career', value: targetRole, small: true, bar: null as number | null },
+    { label: 'Match level', value: `${dynamicMatchLevel}%`, small: false, bar: dynamicMatchLevel },
+    { label: 'Completed roadmap phases', value: String(completedGoalsCount), small: false, bar: null },
+    { label: 'Interview practice runs', value: String(practiceRuns), small: false, bar: null },
+  ];
+
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
-      {/* Header Bar */}
-      <header className="bg-white border-b border-slate-100 shadow-sm sticky top-0 z-40">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            {/* Elegant brand symbol */}
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-indigo-600 to-indigo-500 text-white flex items-center justify-center font-black text-lg shadow-md shadow-indigo-600/15">
-              A
-            </div>
-            <div>
-              <h1 className="text-base font-black text-slate-800 tracking-tight leading-tight">Anshu CareerAI</h1>
-              <p className="text-[10px] text-slate-400 font-extrabold tracking-wider uppercase">Active Mentorship Hub</p>
-            </div>
+    <div className="rs-dash min-h-screen flex flex-col">
+      <header className="sticky top-0 z-40">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span
+              aria-hidden="true"
+              className="w-7 h-7 rounded-[9px] bg-ink flex items-center justify-center"
+            >
+              <span className="w-3.5 h-3.5 rounded-[5px] border-[3px] border-lime" />
+            </span>
+            <h1 className="text-lg font-semibold tracking-tight">RoleSpring</h1>
           </div>
 
-          <div className="flex items-center gap-4">
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-100">
-              <UserIcon className="w-4 h-4 text-slate-400" />
-              <span className="text-xs font-bold text-slate-700">{user.name}</span>
-            </div>
+          <nav
+            className="glass !rounded-full p-1.5 flex gap-0.5 overflow-x-auto max-w-[60vw] sm:max-w-none"
+            aria-label="Main navigation"
+          >
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                aria-current={activeTab === t.id ? 'page' : undefined}
+                className={`px-4 py-2 rounded-full text-sm whitespace-nowrap cursor-pointer transition-colors ${
+                  activeTab === t.id
+                    ? 'bg-white text-ink font-medium shadow-sm'
+                    : 'text-ink-muted hover:text-ink'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden sm:block text-sm font-medium">{user.name}</span>
+            <span
+              className="w-10 h-10 rounded-full bg-ink text-lime flex items-center justify-center text-sm font-semibold"
+              title={user.email}
+            >
+              {initials}
+            </span>
             <button
               id="dashboard-logout-btn"
               onClick={onLogout}
-              className="p-2.5 text-slate-400 hover:text-red-500 rounded-xl hover:bg-red-50/50 cursor-pointer transition-all border border-transparent hover:border-red-100"
+              className="glass !rounded-full w-10 h-10 flex items-center justify-center text-ink-muted hover:text-red-600 cursor-pointer transition-colors"
               title="Logout session"
+              aria-label="Log out"
             >
-              <LogOut className="w-5 h-5" />
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </div>
       </header>
 
-      {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        {/* Upper mini-metrics bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1 */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4 hover:shadow-md transition-shadow">
-            <div className="p-3 bg-indigo-50 text-indigo-600 rounded-xl">
-              <Award className="w-5 h-5" />
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-2 pb-10 space-y-6">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-4 px-1">
+          {stats.map((s) => (
+            <div key={s.label} className="min-w-0">
+              <div
+                className={`${s.small ? 'text-xl pt-2' : 'text-3xl'} font-medium tracking-tight truncate`}
+                title={s.value}
+              >
+                {s.value}
+              </div>
+              <div className="text-xs text-ink-muted mt-1">{s.label}</div>
+              {s.bar !== null && (
+                <div className="h-1.5 rounded-full bg-black/10 mt-2 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-lime transition-[width] duration-700"
+                    style={{ width: `${s.bar}%` }}
+                  />
+                </div>
+              )}
             </div>
-            <div className="overflow-hidden">
-              <span className="text-[10px] text-slate-400 font-extrabold uppercase tracking-wider block">Target Career</span>
-              <span className="text-xs font-bold text-slate-700 block truncate" title={targetRole}>
-                {targetRole}
-              </span>
-            </div>
-          </div>
-
-          {/* Card 2 */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4 hover:shadow-md transition-shadow">
-            <div className="p-3 bg-emerald-50 text-emerald-600 rounded-xl">
-              <Sparkles className="w-5 h-5 animate-pulse" />
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 font-extrabold uppercase tracking-wider block">Profile Score</span>
-              <span className="text-xs font-bold text-slate-700 block">{dynamicMatchLevel}% Match Level</span>
-            </div>
-          </div>
-
-          {/* Card 3 */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4 hover:shadow-md transition-shadow">
-            <div className="p-3 bg-amber-50 text-amber-600 rounded-xl">
-              <Clock className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 font-extrabold uppercase tracking-wider block">Completed Goals</span>
-              <span className="text-xs font-bold text-slate-700 block">{completedGoalsCount} Roadmap Phases</span>
-            </div>
-          </div>
-
-          {/* Card 4 */}
-          <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm flex items-center gap-4 hover:shadow-md transition-shadow">
-            <div className="p-3 bg-purple-50 text-purple-600 rounded-xl">
-              <TrendingUp className="w-5 h-5" />
-            </div>
-            <div>
-              <span className="text-[10px] text-slate-400 font-extrabold uppercase tracking-wider block">Interview prep</span>
-              <span className="text-xs font-bold text-slate-700 block">{practiceRuns} Practice Runs</span>
-            </div>
-          </div>
+          ))}
         </div>
 
-        {/* Tab Interface Section */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          {/* Navigation Sidebar */}
-          <div className="lg:col-span-3 space-y-3">
-            <h3 className="text-xs uppercase font-extrabold tracking-wider text-slate-400 px-2">Navigation Modules</h3>
-            
-            <nav className="space-y-1.5" aria-label="Sidebar Navigation">
-              {/* Tab 1 */}
-              <button
-                onClick={() => setActiveTab('roadmap')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-xs transition-all text-left cursor-pointer ${
-                  activeTab === 'roadmap'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10'
-                    : 'bg-white hover:bg-slate-50 text-slate-600 border border-slate-100'
-                }`}
-              >
-                <Compass className="w-4 h-4 shrink-0" />
-                <span>AI Career Roadmap</span>
-              </button>
+        {activeTab === 'overview' && (
+          <Overview
+            userName={user.name}
+            targetRole={targetRole}
+            skills={skills}
+            learningGoals={learningGoals}
+            matchLevel={dynamicMatchLevel}
+            completedGoalsCount={completedGoalsCount}
+            practiceRuns={practiceRuns}
+            hasResumeAnalysis={resumeNlpResult !== null}
+            onNavigate={setActiveTab}
+          />
+        )}
 
-              {/* Tab 2 */}
-              <button
-                onClick={() => setActiveTab('resume')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-xs transition-all text-left cursor-pointer ${
-                  activeTab === 'resume'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10'
-                    : 'bg-white hover:bg-slate-50 text-slate-600 border border-slate-100'
-                }`}
-              >
-                <FileText className="w-4 h-4 shrink-0" />
-                <span>Holographic Resume Optimizer</span>
-              </button>
-
-              {/* Tab 3 */}
-              <button
-                onClick={() => setActiveTab('interview')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-xs transition-all text-left cursor-pointer ${
-                  activeTab === 'interview'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10'
-                    : 'bg-white hover:bg-slate-50 text-slate-600 border border-slate-100'
-                }`}
-              >
-                <Laptop className="w-4 h-4 shrink-0" />
-                <span>Mock Prep Room</span>
-              </button>
-
-              {/* Tab 4 */}
-              <button
-                onClick={() => setActiveTab('jobs')}
-                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-xs transition-all text-left cursor-pointer ${
-                  activeTab === 'jobs'
-                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/10'
-                    : 'bg-white hover:bg-slate-50 text-slate-600 border border-slate-100'
-                }`}
-              >
-                <Search className="w-4 h-4 shrink-0" />
-                <span>Industry Job Matcher</span>
-              </button>
-            </nav>
-
-            {/* Quick Profile Segment */}
-            <div className="p-4 bg-white border border-slate-100 rounded-2xl shadow-sm text-center space-y-2 pt-6">
-              <div className="w-12 h-12 rounded-full bg-slate-100 mx-auto flex items-center justify-center text-slate-500 font-black text-sm">
-                {user.name
-                  .split(' ')
-                  .map((n) => n[0])
-                  .join('')
-                  .slice(0, 2)
-                  .toUpperCase()}
-              </div>
-              <div>
-                <h4 className="text-xs font-extrabold text-slate-800">{user.name}</h4>
-                <p className="text-[10px] text-slate-400 font-semibold">{user.email}</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Active View Panel */}
-          <div className="lg:col-span-9">
+        {activeTab !== 'overview' && (
+          <motion.div
+            key={activeTab}
+            className="rs-view"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.25 }}
+          >
             {activeTab === 'roadmap' && (
-              <RoadmapView 
-                user={user} 
+              <RoadmapView
+                user={user}
                 targetRole={targetRole}
                 setTargetRole={setTargetRole}
                 skills={skills}
                 setSkills={setSkills}
+                learningGoals={learningGoals}
+                onAddLearningGoals={handleAddLearningGoals}
+                onMarkSkillAcquired={handleMarkGoalAcquired}
+                onRemoveLearningGoal={handleRemoveLearningGoal}
+                resumeNlpResult={resumeNlpResult}
+                careerPrediction={resumeCareerPrediction}
                 onCompletedTasksChange={(count) => setCompletedGoalsCount(count)}
               />
             )}
-            {activeTab === 'resume' && <ResumeAnalyzer targetRole={targetRole} />}
+            {activeTab === 'resume' && (
+              <ResumeAnalyzer
+                targetRole={targetRole}
+                candidateSkills={skills}
+                onAddSkills={handleAddSkills}
+                initialNlpResult={resumeNlpResult}
+                initialCareerResult={resumeCareerPrediction}
+                onNlpResultChange={setResumeNlpResult}
+                onCareerResultChange={setResumeCareerPrediction}
+              />
+            )}
             {activeTab === 'interview' && (
-              <InterviewPrep 
-                role={targetRole} 
-                onPracticeComplete={() => setPracticeRuns(prev => prev + 1)}
+              <InterviewPrep
+                role={targetRole}
+                onPracticeComplete={() => setPracticeRuns((prev) => prev + 1)}
               />
             )}
             {activeTab === 'jobs' && (
-              <JobExplorer 
-                userSkills={skills} 
+              <JobExplorer
+                userSkills={skills}
                 userTargetRole={targetRole}
-                onAddSkills={(newSkills) => {
-                  setSkills(prev => {
-                    const updated = [...prev];
-                    newSkills.forEach(sk => {
-                      if (!updated.includes(sk)) {
-                        updated.push(sk);
-                      }
-                    });
-                    return updated;
-                  });
-                }}
+                learningGoals={learningGoals}
+                onAddLearningGoals={handleAddLearningGoals}
+                onMarkSkillAcquired={handleMarkGoalAcquired}
+                onRemoveLearningGoal={handleRemoveLearningGoal}
               />
             )}
-          </div>
-        </div>
+          </motion.div>
+        )}
       </main>
 
-      {/* Mini signature bottom */}
-      <footer className="bg-white border-t border-slate-100 py-6">
-        <div className="max-w-7xl mx-auto px-4 text-center text-[10px] text-slate-400 font-extrabold uppercase tracking-wider">
-          Anshu CareerAI Research Ecosystem • All rights reserved
+      <footer className="py-6">
+        <div className="max-w-7xl mx-auto px-4 text-center text-xs text-ink-muted">
+          RoleSpring · Discover your potential. Plan your next move.
         </div>
       </footer>
     </div>
