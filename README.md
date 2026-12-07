@@ -53,7 +53,7 @@
 
 ## Overview
 
-RoleSpring is a full-stack career development platform for students and early-career job seekers. A signed-in user keeps a profile (target role, experience level, skills and learning goals) and works through five areas of a single dashboard:
+Role Spring is a full-stack career development platform for students and early-career job seekers. A signed-in user keeps a profile (target role, experience level, skills and learning goals) and works through five areas of a single dashboard:
 
 | Tab | Purpose |
 | --- | --- |
