@@ -2,21 +2,51 @@ import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Loader2, RefreshCw, WifiOff } from 'lucide-react';
 import LoginForm from './components/LoginForm';
+import ForgotPasswordForm from './components/ForgotPasswordForm';
+import ResetPasswordForm from './components/ResetPasswordForm';
 import Dashboard from './components/Dashboard';
-import { User } from './types';
+import type { User } from './types';
 import { apiClient } from './api/client';
 import {
   INITIAL_AUTH_SESSION_STATE,
   performLogout,
   resolveAppAuthView,
+  resolveAuthRouteFromLocation,
   restoreAuthSession,
+  type AuthRouteLocation,
   type AuthSessionState,
 } from './api/authSession';
+
+function getCurrentAuthRoute(): AuthRouteLocation {
+  if (typeof window === 'undefined') {
+    return { page: 'login', resetToken: '' };
+  }
+  return resolveAuthRouteFromLocation(window.location.pathname, window.location.search);
+}
 
 export default function App() {
   const [sessionState, setSessionState] = useState<AuthSessionState>(
     INITIAL_AUTH_SESSION_STATE
   );
+  const [authRoute, setAuthRoute] = useState<AuthRouteLocation>(getCurrentAuthRoute);
+
+  const navigateAuthRoute = useCallback((path: '/' | '/login' | '/forgot-password') => {
+    if (typeof window !== 'undefined' && window.location.pathname !== path) {
+      window.history.pushState(null, '', path);
+    }
+    setAuthRoute(resolveAuthRouteFromLocation(path, ''));
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      setAuthRoute(getCurrentAuthRoute());
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
 
   const checkSession = useCallback(async (signal?: AbortSignal) => {
     setSessionState({ status: 'checking', user: null, errorMessage: null });
@@ -46,6 +76,7 @@ export default function App() {
   }, [checkSession]);
 
   const handleLoginSuccess = (loggedInUser: User) => {
+    navigateAuthRoute('/');
     setSessionState({
       status: 'authenticated',
       user: loggedInUser,
@@ -71,15 +102,32 @@ export default function App() {
 
   const handleLogout = async () => {
     const nextState = await performLogout(apiClient);
+    navigateAuthRoute('/');
     setSessionState(nextState);
   };
 
   const activeView = resolveAppAuthView(sessionState);
+  const isResetPasswordRoute = authRoute.page === 'reset-password';
 
   return (
     <div id="app-container" className="min-h-screen bg-slate-50 text-slate-800 antialiased selection:bg-indigo-500 selection:text-white">
       <AnimatePresence mode="wait">
-        {activeView === 'loading' && (
+        {isResetPasswordRoute ? (
+          <motion.div
+            key="reset-password-view"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="min-h-screen"
+          >
+            <ResetPasswordForm
+              token={authRoute.resetToken}
+              onBackToLogin={() => navigateAuthRoute('/login')}
+              onRequestNewLink={() => navigateAuthRoute('/forgot-password')}
+              onResetSuccess={handleSessionExpired}
+            />
+          </motion.div>
+        ) : activeView === 'loading' ? (
           <motion.div
             key="session-loading-view"
             initial={{ opacity: 0 }}
@@ -94,9 +142,7 @@ export default function App() {
               <p className="text-sm font-medium">Restoring your session...</p>
             </div>
           </motion.div>
-        )}
-
-        {activeView === 'error' && (
+        ) : activeView === 'error' ? (
           <motion.div
             key="session-error-view"
             initial={{ opacity: 0 }}
@@ -142,9 +188,19 @@ export default function App() {
               </div>
             </div>
           </motion.div>
-        )}
-
-        {activeView === 'login' && (
+        ) : activeView === 'login' && authRoute.page === 'forgot-password' ? (
+          <motion.div
+            key="forgot-password-view"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="min-h-screen"
+          >
+            <ForgotPasswordForm
+              onBackToLogin={() => navigateAuthRoute('/login')}
+            />
+          </motion.div>
+        ) : activeView === 'login' ? (
           <motion.div
             key="login-view"
             initial={{ opacity: 0 }}
@@ -152,11 +208,12 @@ export default function App() {
             exit={{ opacity: 0 }}
             className="min-h-screen"
           >
-            <LoginForm onLoginSuccess={handleLoginSuccess} />
+            <LoginForm
+              onLoginSuccess={handleLoginSuccess}
+              onNavigateForgotPassword={() => navigateAuthRoute('/forgot-password')}
+            />
           </motion.div>
-        )}
-
-        {activeView === 'dashboard' && sessionState.user && (
+        ) : activeView === 'dashboard' && sessionState.user ? (
           <motion.div
             key="dashboard-view"
             initial={{ opacity: 0 }}
@@ -171,7 +228,7 @@ export default function App() {
               onSessionExpired={handleSessionExpired}
             />
           </motion.div>
-        )}
+        ) : null}
       </AnimatePresence>
     </div>
   );

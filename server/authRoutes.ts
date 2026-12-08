@@ -3,6 +3,8 @@ import type { Request, RequestHandler, Response } from 'express';
 import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  PASSWORD_RESET_TTL_MINUTES,
+  PASSWORD_RESET_TTL_MS,
   SESSION_COOKIE_NAME,
   clearSessionCookieHeader,
   computeSessionExpiry,
@@ -11,8 +13,10 @@ import {
   createRequireAuthMiddleware,
   dummyPasswordVerify,
   formatSessionCookieHeader,
+  generateResetToken,
   generateSessionToken,
   hashPassword,
+  hashResetToken,
   hashSessionToken,
   isValidEmail,
   normalizeEmail,
@@ -20,14 +24,21 @@ import {
   requireSameOrigin,
   shouldUseSecureCookie,
   toPublicUser,
+  validateNewPassword,
   verifyPassword,
 } from './auth.js';
 import type { AuthStore } from './auth.ts';
+import { createEmailService, resolveAppBaseUrl } from './email.js';
+import type { EmailService } from './email.ts';
 
 export interface AuthRouterOptions {
   getStore?: () => AuthStore;
+  getEmailService?: () => EmailService;
+  appBaseUrl?: string;
   loginRateLimiter?: RequestHandler;
   registerRateLimiter?: RequestHandler;
+  forgotPasswordRateLimiter?: RequestHandler;
+  resetPasswordRateLimiter?: RequestHandler;
   now?: () => Date;
 }
 
@@ -64,6 +75,8 @@ function isPrismaUniqueEmailError(err: unknown): boolean {
 export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   const router = express.Router();
   const getStore = options.getStore ?? (() => createPrismaAuthStore());
+  const defaultEmailService = options.getEmailService ? null : createEmailService();
+  const getEmailService = options.getEmailService ?? (() => defaultEmailService!);
   const nowFn = options.now ?? (() => new Date());
 
   const registerLimiter =
@@ -82,14 +95,36 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       keyPrefix: 'auth_login',
     });
 
+  const forgotPasswordLimiter =
+    options.forgotPasswordRateLimiter ??
+    createRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      maxRequests: 5,
+      keyPrefix: 'auth_forgot_password',
+      message: 'Too many password reset requests. Please wait a few minutes and try again.',
+    });
+
+  const resetPasswordLimiter =
+    options.resetPasswordRateLimiter ??
+    createRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      maxRequests: 10,
+      keyPrefix: 'auth_reset_password',
+      message: 'Too many password reset attempts. Please wait a few minutes and try again.',
+    });
+
   const requireAuthMiddleware = createRequireAuthMiddleware({ getStore, now: nowFn });
 
   let lastExpiredCleanupAtMs = 0;
   const cleanupExpiredSessionsIfDue = (store: AuthStore, now: Date) => {
-    if (!store.deleteExpiredSessions) return;
     if (now.getTime() - lastExpiredCleanupAtMs < 60 * 60 * 1000) return;
     lastExpiredCleanupAtMs = now.getTime();
-    void store.deleteExpiredSessions(now).catch(() => undefined);
+    if (store.deleteExpiredSessions) {
+      void store.deleteExpiredSessions(now).catch(() => undefined);
+    }
+    if (store.deleteExpiredPasswordResetTokens) {
+      void store.deleteExpiredPasswordResetTokens(now).catch(() => undefined);
+    }
   };
 
   router.post(
@@ -328,6 +363,193 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           success: false,
           code: 'AUTH_INTERNAL_ERROR',
           message: 'Unable to complete logout.',
+        });
+      }
+    }
+  );
+
+  router.post(
+    '/api/auth/forgot-password',
+    requireSameOrigin,
+    forgotPasswordLimiter,
+    async (req: Request, res: Response) => {
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_REQUEST_BODY',
+          message: 'Request body must be a JSON object.',
+        });
+      }
+
+      const rawEmail = typeof req.body.email === 'string' ? req.body.email : '';
+      const email = normalizeEmail(rawEmail);
+      if (!isValidEmail(email)) {
+        return res.status(400).json({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message: 'Please provide a valid email address.',
+        });
+      }
+
+      const genericSuccessMessage =
+        'If an account with that email exists, a password reset link has been sent.';
+
+      try {
+        const store = getStore();
+        const now = nowFn();
+        cleanupExpiredSessionsIfDue(store, now);
+
+        const user = await store.findUserByEmail(email);
+        if (!user || !store.createPasswordResetToken) {
+          // Perform lightweight work so missing accounts do not short-circuit noticeably earlier.
+          hashResetToken(generateResetToken());
+          return res.status(200).json({
+            success: true,
+            message: genericSuccessMessage,
+          });
+        }
+
+        const appBaseUrl = resolveAppBaseUrl(req, options.appBaseUrl);
+        if (!appBaseUrl) {
+          console.error(
+            'Password reset link skipped: APP_URL / VERCEL_URL is not configured in production.'
+          );
+          return res.status(200).json({
+            success: true,
+            message: genericSuccessMessage,
+          });
+        }
+
+        const rawToken = generateResetToken();
+        const tokenHash = hashResetToken(rawToken);
+        const expiresAt = new Date(now.getTime() + PASSWORD_RESET_TTL_MS);
+
+        await store.createPasswordResetToken({
+          userId: user.id,
+          tokenHash,
+          expiresAt,
+          now,
+        });
+
+        const resetUrl = `${appBaseUrl}/reset-password?token=${encodeURIComponent(rawToken)}`;
+        const emailService = getEmailService();
+        try {
+          await emailService.sendPasswordResetEmail({
+            to: user.email,
+            recipientName: user.name,
+            resetUrl,
+            expiresMinutes: PASSWORD_RESET_TTL_MINUTES,
+          });
+        } catch (emailErr) {
+          // Never expose email delivery errors or account existence to the client.
+          console.error(
+            'Password reset email delivery failed:',
+            emailErr instanceof Error ? emailErr.message : 'Unexpected email failure'
+          );
+        }
+
+        return res.status(200).json({
+          success: true,
+          message: genericSuccessMessage,
+        });
+      } catch (err) {
+        console.error(
+          'Forgot password error:',
+          err instanceof Error ? err.message : 'Unexpected forgot-password failure'
+        );
+        return res.status(500).json({
+          success: false,
+          code: 'AUTH_INTERNAL_ERROR',
+          message: 'Unable to process password reset request right now.',
+        });
+      }
+    }
+  );
+
+  router.post(
+    '/api/auth/reset-password',
+    requireSameOrigin,
+    resetPasswordLimiter,
+    async (req: Request, res: Response) => {
+      if (!isPlainObject(req.body)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_REQUEST_BODY',
+          message: 'Request body must be a JSON object.',
+        });
+      }
+
+      const rawToken = typeof req.body.token === 'string' ? req.body.token.trim() : '';
+      const newPassword =
+        typeof req.body.newPassword === 'string'
+          ? req.body.newPassword
+          : typeof req.body.password === 'string'
+          ? req.body.password
+          : '';
+
+      if (!rawToken || rawToken.length < 16 || rawToken.length > 512 || /\s/.test(rawToken)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_OR_EXPIRED_TOKEN',
+          message: 'This password reset link is invalid or has expired. Please request a new one.',
+        });
+      }
+
+      const passwordError = validateNewPassword(newPassword);
+      if (passwordError) {
+        return res.status(400).json({
+          success: false,
+          code: 'VALIDATION_ERROR',
+          message: passwordError,
+        });
+      }
+
+      try {
+        const store = getStore();
+        if (!store.consumePasswordResetTokenAndResetPassword) {
+          return res.status(500).json({
+            success: false,
+            code: 'AUTH_INTERNAL_ERROR',
+            message: 'Password reset storage is not configured.',
+          });
+        }
+
+        const now = nowFn();
+        const tokenHash = hashResetToken(rawToken);
+        const newPasswordHash = await hashPassword(newPassword);
+
+        const result = await store.consumePasswordResetTokenAndResetPassword({
+          tokenHash,
+          newPasswordHash,
+          now,
+        });
+
+        if (!result.ok) {
+          return res.status(400).json({
+            success: false,
+            code: 'INVALID_OR_EXPIRED_TOKEN',
+            message: 'This password reset link is invalid or has expired. Please request a new one.',
+          });
+        }
+
+        res.setHeader(
+          'Set-Cookie',
+          clearSessionCookieHeader({ secure: shouldUseSecureCookie(req) })
+        );
+
+        return res.status(200).json({
+          success: true,
+          message: 'Your password has been reset successfully. You can now sign in with your new password.',
+        });
+      } catch (err) {
+        console.error(
+          'Reset password error:',
+          err instanceof Error ? err.message : 'Unexpected reset-password failure'
+        );
+        return res.status(500).json({
+          success: false,
+          code: 'AUTH_INTERNAL_ERROR',
+          message: 'Unable to reset password right now.',
         });
       }
     }

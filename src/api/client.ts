@@ -13,6 +13,8 @@ import type {
   CareerPredictionRequest,
   CareerPredictionResponse,
   DashboardSummaryData,
+  ForgotPasswordRequest,
+  ForgotPasswordResponse,
   GenerateRoadmapRequest,
   GenerateRoadmapResponse,
   JobRecord,
@@ -33,6 +35,8 @@ import type {
   PersistedResumeListItem,
   ProfileResponse,
   ProfileUpdateRequest,
+  ResetPasswordRequest,
+  ResetPasswordResponse,
   SaveCareerRoadmapRequest,
   SaveInterviewSessionRequest,
   SaveResumeAnalysisRequest,
@@ -213,6 +217,30 @@ export function createFrontendApiClient(fetchFn?: FetchFn) {
     async logout(signal?: AbortSignal): Promise<AuthLogoutResponse> {
       return requestJson<AuthLogoutResponse>('/api/auth/logout', {
         method: 'POST',
+        signal,
+        fetchFn,
+      });
+    },
+
+    async forgotPassword(
+      payload: ForgotPasswordRequest,
+      signal?: AbortSignal
+    ): Promise<ForgotPasswordResponse> {
+      return requestJson<ForgotPasswordResponse>('/api/auth/forgot-password', {
+        method: 'POST',
+        body: payload,
+        signal,
+        fetchFn,
+      });
+    },
+
+    async resetPassword(
+      payload: ResetPasswordRequest,
+      signal?: AbortSignal
+    ): Promise<ResetPasswordResponse> {
+      return requestJson<ResetPasswordResponse>('/api/auth/reset-password', {
+        method: 'POST',
+        body: payload,
         signal,
         fetchFn,
       });

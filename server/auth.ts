@@ -9,6 +9,8 @@ import { getPrisma } from './db.js';
 export const SESSION_COOKIE_NAME = 'rs_session';
 export const SESSION_TTL_DEFAULT_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const SESSION_TTL_REMEMBER_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
+export const PASSWORD_RESET_TTL_MINUTES = 20;
+export const PASSWORD_RESET_TTL_MS = PASSWORD_RESET_TTL_MINUTES * 60 * 1000; // 20 minutes
 export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 128;
 
@@ -86,6 +88,18 @@ export interface AuthStore {
   touchSession(sessionId: string, lastSeenAt: Date): Promise<void>;
   deleteSessionByTokenHash(tokenHash: string): Promise<void>;
   deleteExpiredSessions?(now?: Date): Promise<number>;
+  createPasswordResetToken?(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    now?: Date;
+  }): Promise<{ id: string }>;
+  consumePasswordResetTokenAndResetPassword?(input: {
+    tokenHash: string;
+    newPasswordHash: string;
+    now: Date;
+  }): Promise<{ ok: true; userId: string } | { ok: false; reason: 'invalid_or_expired' }>;
+  deleteExpiredPasswordResetTokens?(now?: Date): Promise<number>;
 }
 
 declare global {
@@ -166,6 +180,22 @@ export function hashSessionToken(rawToken: string): string {
   return crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
 }
 
+export const generateResetToken = generateSessionToken;
+export const hashResetToken = hashSessionToken;
+
+export function validateNewPassword(password: unknown): string | null {
+  if (typeof password !== 'string') {
+    return `Password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters.`;
+  }
+  if (password.length < MIN_PASSWORD_LENGTH || password.length > MAX_PASSWORD_LENGTH) {
+    return `Password must be between ${MIN_PASSWORD_LENGTH} and ${MAX_PASSWORD_LENGTH} characters.`;
+  }
+  if (!password.trim()) {
+    return 'Password cannot consist only of whitespace.';
+  }
+  return null;
+}
+
 export function computeSessionExpiry(
   rememberMe: boolean,
   now: Date = new Date()
@@ -195,7 +225,7 @@ export function parseCookies(cookieHeader: string | undefined): Record<string, s
   return result;
 }
 
-function isLocalHostname(hostname: string | undefined): boolean {
+export function isLocalHostname(hostname: string | undefined): boolean {
   if (!hostname) return false;
   const hostOnly = hostname.split(':')[0].trim().toLowerCase();
   return hostOnly === 'localhost' || hostOnly === '127.0.0.1' || hostOnly === '::1';
@@ -251,6 +281,11 @@ export function clearSessionCookieHeader(options: { secure?: boolean } = {}): st
   return parts.join('; ');
 }
 
+const PRISMA_TX_OPTIONS = {
+  maxWait: 15_000,
+  timeout: 20_000,
+} as const;
+
 export function createPrismaAuthStore(prisma: PrismaClient = getPrisma()): AuthStore {
   return {
     async findUserByEmail(email: string): Promise<StoredUserRecord | null> {
@@ -287,7 +322,7 @@ export function createPrismaAuthStore(prisma: PrismaClient = getPrisma()): AuthS
           user: toPublicUser(createdUser),
           sessionId: createdSession.id,
         };
-      });
+      }, PRISMA_TX_OPTIONS);
     },
 
     async createSession(input) {
@@ -323,6 +358,99 @@ export function createPrismaAuthStore(prisma: PrismaClient = getPrisma()): AuthS
 
     async deleteExpiredSessions(now: Date = new Date()): Promise<number> {
       const result = await prisma.session.deleteMany({
+        where: {
+          expiresAt: {
+            lte: now,
+          },
+        },
+      });
+      return result.count;
+    },
+
+    async createPasswordResetToken(input) {
+      const now = input.now ?? new Date();
+      return prisma.$transaction(async (tx) => {
+        // Invalidate any prior unused reset tokens for this user so only the latest link is valid.
+        await tx.passwordResetToken.updateMany({
+          where: {
+            userId: input.userId,
+            usedAt: null,
+          },
+          data: {
+            usedAt: now,
+          },
+        });
+
+        return tx.passwordResetToken.create({
+          data: {
+            userId: input.userId,
+            tokenHash: input.tokenHash,
+            expiresAt: input.expiresAt,
+          },
+          select: { id: true },
+        });
+      }, PRISMA_TX_OPTIONS);
+    },
+
+    async consumePasswordResetTokenAndResetPassword(input) {
+      // Pre-check outside transaction so invalid tokens exit fast and warm up the pg.Pool connection.
+      const record = await prisma.passwordResetToken.findUnique({
+        where: { tokenHash: input.tokenHash },
+        select: {
+          id: true,
+          userId: true,
+          expiresAt: true,
+          usedAt: true,
+        },
+      });
+
+      if (!record || record.usedAt !== null || record.expiresAt.getTime() <= input.now.getTime()) {
+        return { ok: false, reason: 'invalid_or_expired' } as const;
+      }
+
+      return prisma.$transaction(async (tx) => {
+        // Atomic single-use claim prevents concurrent reset attempts from reusing the token.
+        const claimed = await tx.passwordResetToken.updateMany({
+          where: {
+            id: record.id,
+            usedAt: null,
+            expiresAt: { gt: input.now },
+          },
+          data: {
+            usedAt: input.now,
+          },
+        });
+
+        if (claimed.count !== 1) {
+          return { ok: false, reason: 'invalid_or_expired' } as const;
+        }
+
+        await tx.user.update({
+          where: { id: record.userId },
+          data: { passwordHash: input.newPasswordHash },
+        });
+
+        await tx.passwordResetToken.updateMany({
+          where: {
+            userId: record.userId,
+            usedAt: null,
+          },
+          data: {
+            usedAt: input.now,
+          },
+        });
+
+        // Revoke all existing sessions so stolen/old sessions cannot persist after password reset.
+        await tx.session.deleteMany({
+          where: { userId: record.userId },
+        });
+
+        return { ok: true, userId: record.userId } as const;
+      }, PRISMA_TX_OPTIONS);
+    },
+
+    async deleteExpiredPasswordResetTokens(now: Date = new Date()): Promise<number> {
+      const result = await prisma.passwordResetToken.deleteMany({
         where: {
           expiresAt: {
             lte: now,
