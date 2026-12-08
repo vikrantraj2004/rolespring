@@ -7,10 +7,14 @@ import {
 } from '../client.ts';
 import {
   INITIAL_AUTH_SESSION_STATE,
+  evaluatePasswordStrength,
   performLogout,
   resolveAppAuthView,
+  resolveAuthRouteFromLocation,
   restoreAuthSession,
   submitAuthForm,
+  submitForgotPassword,
+  submitResetPassword,
 } from '../authSession.ts';
 import type { BackendAuthUser } from '../../types.ts';
 
@@ -275,4 +279,68 @@ test('session restoration handles valid session (200), unauthenticated (401), ne
   assert.equal(afterLogout.status, 'unauthenticated');
   assert.equal(afterLogout.user, null);
   assert.equal(resolveAppAuthView(afterLogout), 'login');
+});
+
+test('auth route parsing, password strength evaluator, forgotPassword, and resetPassword helpers work cleanly', async () => {
+  assert.deepEqual(resolveAuthRouteFromLocation('/'), { page: 'login', resetToken: '' });
+  assert.deepEqual(resolveAuthRouteFromLocation('/forgot-password/'), {
+    page: 'forgot-password',
+    resetToken: '',
+  });
+  assert.deepEqual(resolveAuthRouteFromLocation('/reset-password', '?token=%20tok_123%20'), {
+    page: 'reset-password',
+    resetToken: 'tok_123',
+  });
+
+  assert.equal(evaluatePasswordStrength('short').score, 0);
+  assert.equal(evaluatePasswordStrength('alllowercase').score, 2);
+  assert.equal(evaluatePasswordStrength('StrongPass1!').score, 4);
+
+  const clientCalls: Array<{ url: string; method?: string; body?: string }> = [];
+  const mockClient = createFrontendApiClient(async (input, init) => {
+    clientCalls.push({
+      url: String(input),
+      method: init?.method,
+      body: typeof init?.body === 'string' ? init.body : undefined,
+    });
+    if (String(input) === '/api/auth/forgot-password') {
+      return new Response(
+        JSON.stringify({
+          success: true,
+          message: 'If an account with that email exists, a password reset link has been sent.',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        success: true,
+        message: 'Your password has been reset successfully.',
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  });
+
+  const invalidEmailRes = await submitForgotPassword('bad-email', mockClient);
+  assert.equal(invalidEmailRes.ok, false);
+  assert.equal(clientCalls.length, 0);
+
+  const forgotOk = await submitForgotPassword('  alex@rolespring.com ', mockClient);
+  assert.equal(forgotOk.ok, true);
+  assert.equal(clientCalls[0].url, '/api/auth/forgot-password');
+
+  const mismatchReset = await submitResetPassword(
+    { token: 'tok_123', newPassword: 'Password1!', confirmPassword: 'Password2!' },
+    mockClient
+  );
+  assert.equal(mismatchReset.ok, false);
+  assert.match(mismatchReset.errorMessage ?? '', /do not match/i);
+
+  const resetOk = await submitResetPassword(
+    { token: 'tok_123', newPassword: 'Password1!', confirmPassword: 'Password1!' },
+    mockClient
+  );
+  assert.equal(resetOk.ok, true);
+  assert.equal(clientCalls[1].url, '/api/auth/reset-password');
+  assert.equal(JSON.parse(clientCalls[1].body ?? '{}').token, 'tok_123');
 });

@@ -12,6 +12,7 @@ import {
 } from './auth.js';
 import type { AuthStore } from './auth.ts';
 import { createAuthRouter } from './authRoutes.js';
+import type { EmailService } from './email.ts';
 import { isPlainObject } from './persistence.js';
 import type { PersistenceStore } from './persistence.ts';
 import { createPersistenceRouter } from './persistenceRoutes.js';
@@ -20,6 +21,8 @@ export interface CreateExpressAppOptions {
   aiClient?: AiClient;
   geminiApiKey?: string;
   authStore?: AuthStore;
+  emailService?: EmailService;
+  appBaseUrl?: string;
   persistenceStore?: PersistenceStore;
   geminiRateLimiter?: RequestHandler;
   aiRateLimiter?: RequestHandler;
@@ -125,11 +128,13 @@ export function createExpressApp(options: CreateExpressAppOptions = {}): Express
       message: 'Too many AI generation requests. Please wait a moment and try again.',
     });
 
-  // Authentication routes (/api/auth/register, /api/auth/login, /api/auth/logout, /api/auth/me)
+  // Authentication routes (/api/auth/register, /api/auth/login, /api/auth/logout, /api/auth/forgot-password, /api/auth/reset-password, /api/auth/me)
   app.use(
-    createAuthRouter(
-      options.authStore ? { getStore: () => options.authStore! } : undefined
-    )
+    createAuthRouter({
+      ...(options.authStore ? { getStore: () => options.authStore! } : {}),
+      ...(options.emailService ? { getEmailService: () => options.emailService! } : {}),
+      ...(options.appBaseUrl ? { appBaseUrl: options.appBaseUrl } : {}),
+    })
   );
 
   // Authenticated persistence routes (/api/profile, /api/resumes, /api/roadmaps, /api/interviews, /api/dashboard)

@@ -16,6 +16,28 @@ export const INITIAL_AUTH_SESSION_STATE: AuthSessionState = {
 };
 
 export type AppAuthView = 'loading' | 'error' | 'login' | 'dashboard';
+export type AuthSubPage = 'login' | 'forgot-password' | 'reset-password';
+
+export interface AuthRouteLocation {
+  page: AuthSubPage;
+  resetToken: string;
+}
+
+export function resolveAuthRouteFromLocation(
+  pathname: string,
+  search = ''
+): AuthRouteLocation {
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  if (normalizedPath === '/forgot-password') {
+    return { page: 'forgot-password', resetToken: '' };
+  }
+  if (normalizedPath === '/reset-password') {
+    const params = new URLSearchParams(search);
+    const resetToken = (params.get('token') ?? '').trim();
+    return { page: 'reset-password', resetToken };
+  }
+  return { page: 'login', resetToken: '' };
+}
 
 export function resolveAppAuthView(state: AuthSessionState): AppAuthView {
   if (state.status === 'checking') return 'loading';
@@ -26,7 +48,7 @@ export function resolveAppAuthView(state: AuthSessionState): AppAuthView {
 
 export type AuthApiClient = Pick<
   typeof apiClient,
-  'register' | 'login' | 'logout' | 'getCurrentUser'
+  'register' | 'login' | 'logout' | 'getCurrentUser' | 'forgotPassword' | 'resetPassword'
 >;
 
 export async function restoreAuthSession(
@@ -173,6 +195,143 @@ export async function submitAuthForm(
     return {
       ok: false,
       errorMessage: formatAuthErrorMessage(err, input.isLogin),
+    };
+  }
+}
+
+export function isValidEmailAddress(email: string): boolean {
+  const trimmed = email.trim();
+  if (!trimmed || trimmed.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+export interface PasswordStrengthReport {
+  score: 0 | 1 | 2 | 3 | 4;
+  label: 'Too short' | 'Weak' | 'Fair' | 'Good' | 'Strong';
+  checks: {
+    minLength: boolean;
+    hasLower: boolean;
+    hasUpper: boolean;
+    hasNumber: boolean;
+    hasSpecial: boolean;
+  };
+}
+
+export function evaluatePasswordStrength(password: string): PasswordStrengthReport {
+  const checks = {
+    minLength: password.length >= 8,
+    hasLower: /[a-z]/.test(password),
+    hasUpper: /[A-Z]/.test(password),
+    hasNumber: /\d/.test(password),
+    hasSpecial: /[^A-Za-z0-9]/.test(password),
+  };
+
+  if (!checks.minLength) {
+    return { score: 0, label: 'Too short', checks };
+  }
+
+  const varietyCount =
+    Number(checks.hasLower) +
+    Number(checks.hasUpper) +
+    Number(checks.hasNumber) +
+    Number(checks.hasSpecial);
+  const lengthBonus = password.length >= 12 ? 1 : 0;
+  const rawScore = Math.min(4, Math.max(1, varietyCount + lengthBonus - (varietyCount === 1 ? 0 : 0)));
+
+  if (rawScore <= 1) {
+    return { score: 1, label: 'Weak', checks };
+  }
+  if (rawScore === 2) {
+    return { score: 2, label: 'Fair', checks };
+  }
+  if (rawScore === 3) {
+    return { score: 3, label: 'Good', checks };
+  }
+  return { score: 4, label: 'Strong', checks };
+}
+
+export interface PasswordResetActionResult {
+  ok: boolean;
+  message?: string;
+  errorMessage?: string;
+}
+
+export async function submitForgotPassword(
+  email: string,
+  client: Pick<AuthApiClient, 'forgotPassword'> = apiClient
+): Promise<PasswordResetActionResult> {
+  const trimmedEmail = email.trim();
+  if (!isValidEmailAddress(trimmedEmail)) {
+    return {
+      ok: false,
+      errorMessage: 'Please enter a valid email address.',
+    };
+  }
+
+  try {
+    const res = await client.forgotPassword({ email: trimmedEmail });
+    return {
+      ok: true,
+      message:
+        res.message ||
+        'If an account with that email exists, a password reset link has been sent.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatAuthErrorMessage(err, true),
+    };
+  }
+}
+
+export async function submitResetPassword(
+  input: { token: string; newPassword: string; confirmPassword: string },
+  client: Pick<AuthApiClient, 'resetPassword'> = apiClient
+): Promise<PasswordResetActionResult> {
+  const trimmedToken = input.token.trim();
+  if (!trimmedToken) {
+    return {
+      ok: false,
+      errorMessage: 'Your reset link is missing or invalid. Please request a new one.',
+    };
+  }
+
+  if (input.newPassword.length < 8 || input.newPassword.length > 128) {
+    return {
+      ok: false,
+      errorMessage: 'Password must be between 8 and 128 characters long.',
+    };
+  }
+
+  if (!input.newPassword.trim()) {
+    return {
+      ok: false,
+      errorMessage: 'Password cannot consist only of whitespace.',
+    };
+  }
+
+  if (input.newPassword !== input.confirmPassword) {
+    return {
+      ok: false,
+      errorMessage: 'Passwords do not match. Please re-enter both fields.',
+    };
+  }
+
+  try {
+    const res = await client.resetPassword({
+      token: trimmedToken,
+      newPassword: input.newPassword,
+    });
+    return {
+      ok: true,
+      message:
+        res.message ||
+        'Your password has been reset successfully. You can now sign in with your new password.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorMessage: formatAuthErrorMessage(err, true),
     };
   }
 }

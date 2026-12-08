@@ -7,12 +7,14 @@ import type { Express } from 'express';
 import { createAiClient } from '../aiClient.ts';
 import {
   ARGON2ID_OPTIONS,
+  PASSWORD_RESET_TTL_MS,
   SESSION_COOKIE_NAME,
   SESSION_TTL_DEFAULT_MS,
   SESSION_TTL_REMEMBER_MS,
   createRateLimiter,
   createRequireAuthMiddleware,
   hashPassword,
+  hashResetToken,
   hashSessionToken,
   parseCookies,
   verifyPassword,
@@ -26,11 +28,17 @@ import type {
 } from '../auth.ts';
 import { createAuthRouter } from '../authRoutes.ts';
 import { createExpressApp } from '../app.ts';
+import { buildPasswordResetEmailContent, resolveAppBaseUrl } from '../email.ts';
+import type { EmailService, PasswordResetEmailPayload } from '../email.ts';
 
 function createInMemoryAuthStore() {
   const usersById = new Map<string, StoredUserRecord>();
   const usersByEmail = new Map<string, StoredUserRecord>();
   const sessionsByTokenHash = new Map<string, StoredSessionRecord>();
+  const resetTokensByHash = new Map<
+    string,
+    { id: string; userId: string; tokenHash: string; expiresAt: Date; usedAt: Date | null }
+  >();
   let seq = 0;
 
   const store: AuthStore = {
@@ -112,9 +120,56 @@ function createInMemoryAuthStore() {
     async deleteSessionByTokenHash(tokenHash: string) {
       sessionsByTokenHash.delete(tokenHash);
     },
+
+    async createPasswordResetToken(input) {
+      const now = input.now ?? new Date();
+      for (const existing of resetTokensByHash.values()) {
+        if (existing.userId === input.userId && existing.usedAt === null) {
+          existing.usedAt = now;
+        }
+      }
+      seq += 1;
+      const id = `prt_${seq}`;
+      resetTokensByHash.set(input.tokenHash, {
+        id,
+        userId: input.userId,
+        tokenHash: input.tokenHash,
+        expiresAt: input.expiresAt,
+        usedAt: null,
+      });
+      return { id };
+    },
+
+    async consumePasswordResetTokenAndResetPassword(input) {
+      const record = resetTokensByHash.get(input.tokenHash);
+      if (!record || record.usedAt !== null || record.expiresAt.getTime() <= input.now.getTime()) {
+        return { ok: false, reason: 'invalid_or_expired' };
+      }
+
+      record.usedAt = input.now;
+      const user = usersById.get(record.userId);
+      if (!user) {
+        return { ok: false, reason: 'invalid_or_expired' };
+      }
+      user.passwordHash = input.newPasswordHash;
+
+      for (const other of resetTokensByHash.values()) {
+        if (other.userId === record.userId && other.usedAt === null) {
+          other.usedAt = input.now;
+        }
+      }
+
+      for (const [sessionHash, session] of sessionsByTokenHash.entries()) {
+        if (session.userId === record.userId) {
+          sessionsByTokenHash.delete(sessionHash);
+        }
+      }
+
+      return { ok: true, userId: record.userId };
+    },
   };
 
-  return { store, usersByEmail, sessionsByTokenHash };
+  return { store, usersByEmail, sessionsByTokenHash, resetTokensByHash };
 }
 
 function dispatchExpress(
@@ -529,4 +584,220 @@ test('Secure cookie flag is set in production HTTPS, cross-origin CSRF is blocke
     url: '/api/ai/health',
   });
   assert.equal(aiHealthRes.status, 200);
+});
+
+test('Forgot password and reset password flow: anti-enumeration, hashed single-use tokens, expiration, session revocation, and rate limits', async () => {
+  const { store, usersByEmail, sessionsByTokenHash, resetTokensByHash } = createInMemoryAuthStore();
+  let fakeNow = new Date('2026-12-07T12:00:00.000Z');
+  const sentEmails: PasswordResetEmailPayload[] = [];
+
+  const mockEmailService: EmailService = {
+    isConfigured: true,
+    async sendPasswordResetEmail(payload) {
+      sentEmails.push(payload);
+      return { sent: true, mode: 'smtp' };
+    },
+  };
+
+  const app = express();
+  app.use(express.json());
+  app.use(
+    createAuthRouter({
+      getStore: () => store,
+      getEmailService: () => mockEmailService,
+      appBaseUrl: 'https://rolespring.example.com',
+      now: () => fakeNow,
+      forgotPasswordRateLimiter: createRateLimiter({
+        windowMs: 60_000,
+        maxRequests: 5,
+        keyPrefix: 'test_forgot',
+      }),
+      resetPasswordRateLimiter: createRateLimiter({
+        windowMs: 60_000,
+        maxRequests: 10,
+        keyPrefix: 'test_reset',
+      }),
+    })
+  );
+
+  // 1. Register user and verify active session exists
+  const regRes = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/register',
+    body: {
+      name: 'Maya Lin',
+      email: 'maya@example.com',
+      password: 'OldPassword123!',
+    },
+  });
+  assert.equal(regRes.status, 201);
+  const activeSessionToken = extractSessionCookieValue(regRes.headers['set-cookie']);
+  assert.equal(sessionsByTokenHash.size, 1);
+
+  // 2. Unknown email and known email return identical 200 responses (no enumeration)
+  const unknownForgot = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/forgot-password',
+    body: { email: 'nobody@example.com' },
+  });
+  assert.equal(unknownForgot.status, 200);
+  assert.equal(sentEmails.length, 0);
+
+  const invalidEmailForgot = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/forgot-password',
+    body: { email: 'not-an-email' },
+  });
+  assert.equal(invalidEmailForgot.status, 400);
+
+  const knownForgot = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/forgot-password',
+    body: { email: '  MAYA@EXAMPLE.COM  ' },
+  });
+  assert.equal(knownForgot.status, 200);
+  assert.deepEqual(knownForgot.body, unknownForgot.body);
+  assert.equal(sentEmails.length, 1);
+  assert.equal(sentEmails[0].to, 'maya@example.com');
+  assert.match(sentEmails[0].resetUrl, /^https:\/\/rolespring\.example\.com\/reset-password\?token=/);
+
+  const rawResetToken = new URL(sentEmails[0].resetUrl).searchParams.get('token') ?? '';
+  assert.ok(rawResetToken.length >= 32);
+  // Raw token is never stored; only SHA-256 hash is stored
+  assert.equal(resetTokensByHash.has(rawResetToken), false);
+  const storedReset = resetTokensByHash.get(hashResetToken(rawResetToken));
+  assert.ok(storedReset);
+  assert.equal(storedReset.usedAt, null);
+  assert.equal(
+    storedReset.expiresAt.getTime() - fakeNow.getTime(),
+    PASSWORD_RESET_TTL_MS
+  );
+
+  // 3. Invalid token and short password are rejected
+  const badTokenReset = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/reset-password',
+    body: { token: 'invalid-token-value-12345', newPassword: 'NewStrongPassword1!' },
+  });
+  assert.equal(badTokenReset.status, 400);
+  assert.equal(badTokenReset.body.code, 'INVALID_OR_EXPIRED_TOKEN');
+
+  const shortPwReset = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/reset-password',
+    body: { token: rawResetToken, newPassword: 'short' },
+  });
+  assert.equal(shortPwReset.status, 400);
+  assert.equal(shortPwReset.body.code, 'VALIDATION_ERROR');
+
+  // 4. Valid reset updates password (Argon2id), consumes token, revokes existing sessions, clears cookie
+  const validReset = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/reset-password',
+    headers: { cookie: `${SESSION_COOKIE_NAME}=${activeSessionToken}` },
+    body: { token: rawResetToken, newPassword: 'NewStrongPassword1!' },
+  });
+  assert.equal(validReset.status, 200);
+  assert.equal(validReset.body.success, true);
+  assert.equal(sessionsByTokenHash.size, 0);
+  assert.match(String(validReset.headers['set-cookie']), /Max-Age=0\b/);
+
+  const updatedUser = usersByEmail.get('maya@example.com');
+  assert.ok(updatedUser);
+  assert.match(updatedUser.passwordHash, /^\$argon2id\$/);
+  assert.equal(await verifyPassword(updatedUser.passwordHash, 'NewStrongPassword1!'), true);
+  assert.equal(await verifyPassword(updatedUser.passwordHash, 'OldPassword123!'), false);
+
+  // 5. Token reuse is rejected
+  const reuseRes = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/reset-password',
+    body: { token: rawResetToken, newPassword: 'AnotherPassword2!' },
+  });
+  assert.equal(reuseRes.status, 400);
+  assert.equal(reuseRes.body.code, 'INVALID_OR_EXPIRED_TOKEN');
+
+  // 6. Old password fails login, new password succeeds login
+  const oldPwLogin = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/login',
+    body: { email: 'maya@example.com', password: 'OldPassword123!' },
+  });
+  assert.equal(oldPwLogin.status, 401);
+
+  const newPwLogin = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/login',
+    body: { email: 'maya@example.com', password: 'NewStrongPassword1!' },
+  });
+  assert.equal(newPwLogin.status, 200);
+
+  // 7. Expired reset token is rejected
+  const secondForgot = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/forgot-password',
+    body: { email: 'maya@example.com' },
+  });
+  assert.equal(secondForgot.status, 200);
+  const secondToken = new URL(sentEmails[1].resetUrl).searchParams.get('token') ?? '';
+  fakeNow = new Date(fakeNow.getTime() + PASSWORD_RESET_TTL_MS + 1000);
+  const expiredReset = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/reset-password',
+    body: { token: secondToken, newPassword: 'ExpiredTestPassword1!' },
+  });
+  assert.equal(expiredReset.status, 400);
+  assert.equal(expiredReset.body.code, 'INVALID_OR_EXPIRED_TOKEN');
+
+  // 8. Rate limiter enforces 429 on forgot-password
+  for (let i = 0; i < 2; i++) {
+    await dispatchExpress(app, {
+      method: 'POST',
+      url: '/api/auth/forgot-password',
+      body: { email: 'nobody@example.com' },
+    });
+  }
+  const rateLimitedForgot = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/forgot-password',
+    body: { email: 'nobody@example.com' },
+  });
+  assert.equal(rateLimitedForgot.status, 429);
+  assert.equal(rateLimitedForgot.body.code, 'RATE_LIMITED');
+});
+
+test('Password reset email template includes branding, expiry, ignore warning, and open-redirect-safe base URL resolution', () => {
+  const email = buildPasswordResetEmailContent({
+    to: 'user@example.com',
+    recipientName: '<script>alert(1)</script> Alex',
+    resetUrl: 'https://rolespring.example.com/reset-password?token=abc123',
+    expiresMinutes: 20,
+  });
+
+  assert.match(email.subject, /RoleSpring/);
+  assert.match(email.html, /RoleSpring/);
+  assert.match(email.html, /20 minutes/);
+  assert.match(email.html, /safely ignore this email/i);
+  assert.equal(email.html.includes('<script>'), false);
+  assert.match(email.text, /https:\/\/rolespring\.example\.com\/reset-password\?token=abc123/);
+
+  const prevAppUrl = process.env.APP_URL;
+  const prevNodeEnv = process.env.NODE_ENV;
+  try {
+    process.env.APP_URL = 'https://rolespring-dusky.vercel.app/ignored-path';
+    process.env.NODE_ENV = 'production';
+    const spoofedReq = {
+      headers: { host: 'evil-attacker.com', 'x-forwarded-host': 'evil-attacker.com' },
+    } as any;
+    assert.equal(resolveAppBaseUrl(spoofedReq), 'https://rolespring-dusky.vercel.app');
+
+    delete process.env.APP_URL;
+    delete process.env.VERCEL_URL;
+    assert.equal(resolveAppBaseUrl(spoofedReq), '');
+  } finally {
+    if (prevAppUrl === undefined) delete process.env.APP_URL;
+    else process.env.APP_URL = prevAppUrl;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
 });
