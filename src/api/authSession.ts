@@ -284,6 +284,46 @@ export async function submitForgotPassword(
   }
 }
 
+export type OAuthProvider = 'google' | 'github';
+
+export function getOAuthStartUrl(provider: OAuthProvider): string {
+  return `/api/auth/oauth/${provider}`;
+}
+
+function formatOAuthProviderLabel(rawProvider: string | null): string {
+  const normalized = rawProvider?.trim().toLowerCase();
+  if (normalized === 'google') return 'Google';
+  if (normalized === 'github') return 'GitHub';
+  return 'OAuth';
+}
+
+export function parseOAuthErrorFromSearch(search: string): string | null {
+  if (!search) return null;
+  const params = new URLSearchParams(search);
+  const code = params.get('oauth_error')?.trim().toLowerCase();
+  if (!code) return null;
+
+  const providerLabel = formatOAuthProviderLabel(params.get('provider'));
+  switch (code) {
+    case 'cancelled':
+      return `${providerLabel} sign-in was cancelled. You can try again or sign in with email and password.`;
+    case 'provider_not_configured':
+      return `${providerLabel} sign-in is not configured on the server yet. Please sign in with email and password.`;
+    case 'invalid_state':
+      return `Your ${providerLabel} sign-in session expired or could not be verified. Please try again.`;
+    case 'invalid_credentials':
+      return `${providerLabel} sign-in failed because the provider credentials are invalid or expired.`;
+    case 'unverified_email':
+      return `Your ${providerLabel} account must have a verified email address to sign in.`;
+    case 'account_conflict':
+      return `This email is already linked to a different ${providerLabel} account.`;
+    case 'server_misconfigured':
+      return `${providerLabel} sign-in is temporarily unavailable due to server configuration.`;
+    default:
+      return `Unable to complete ${providerLabel} sign-in right now. Please try again.`;
+  }
+}
+
 export async function submitResetPassword(
   input: { token: string; newPassword: string; confirmPassword: string },
   client: Pick<AuthApiClient, 'resetPassword'> = apiClient

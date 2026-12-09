@@ -28,17 +28,40 @@ import {
   verifyPassword,
 } from './auth.js';
 import type { AuthStore } from './auth.ts';
+import type { FetchLike } from './aiClient.ts';
 import { createEmailService, resolveAppBaseUrl } from './email.js';
 import type { EmailService } from './email.ts';
+import {
+  OAUTH_STATE_COOKIE_NAME,
+  OAUTH_STATE_TTL_MINUTES,
+  OAUTH_STATE_TTL_MS,
+  OAuthExchangeError,
+  buildGitHubAuthorizationUrl,
+  buildGoogleAuthorizationUrl,
+  clearOAuthStateCookieHeader,
+  computePkceCodeChallenge,
+  exchangeAndVerifyGitHubCode,
+  exchangeAndVerifyGoogleCode,
+  formatOAuthStateCookieHeader,
+  generateOAuthRandomToken,
+  hashOAuthToken,
+  isSupportedOAuthProvider,
+  resolveOAuthConfig,
+} from './oauth.js';
+import type { GoogleJwk, OAuthConfig, OAuthErrorCode, OAuthProvider } from './oauth.ts';
 
 export interface AuthRouterOptions {
   getStore?: () => AuthStore;
   getEmailService?: () => EmailService;
   appBaseUrl?: string;
+  oauthConfig?: OAuthConfig;
+  oauthFetch?: FetchLike;
+  googleJwksKeys?: GoogleJwk[];
   loginRateLimiter?: RequestHandler;
   registerRateLimiter?: RequestHandler;
   forgotPasswordRateLimiter?: RequestHandler;
   resetPasswordRateLimiter?: RequestHandler;
+  oauthRateLimiter?: RequestHandler;
   now?: () => Date;
 }
 
@@ -113,6 +136,15 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
       message: 'Too many password reset attempts. Please wait a few minutes and try again.',
     });
 
+  const oauthLimiter =
+    options.oauthRateLimiter ??
+    createRateLimiter({
+      windowMs: 15 * 60 * 1000,
+      maxRequests: 30,
+      keyPrefix: 'auth_oauth',
+      message: 'Too many OAuth sign-in attempts. Please wait a moment and try again.',
+    });
+
   const requireAuthMiddleware = createRequireAuthMiddleware({ getStore, now: nowFn });
 
   let lastExpiredCleanupAtMs = 0;
@@ -125,6 +157,22 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
     if (store.deleteExpiredPasswordResetTokens) {
       void store.deleteExpiredPasswordResetTokens(now).catch(() => undefined);
     }
+    if (store.deleteExpiredOAuthStates) {
+      void store.deleteExpiredOAuthStates(now).catch(() => undefined);
+    }
+  };
+
+  const buildOAuthErrorRedirect = (
+    req: Request,
+    code: OAuthErrorCode,
+    provider?: OAuthProvider
+  ): string => {
+    const params = new URLSearchParams({ oauth_error: code });
+    if (provider) {
+      params.set('provider', provider);
+    }
+    const baseUrl = resolveAppBaseUrl(req, options.appBaseUrl);
+    return baseUrl ? `${baseUrl}/?${params.toString()}` : `/?${params.toString()}`;
   };
 
   router.post(
@@ -275,7 +323,7 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
         const store = getStore();
         const user = await store.findUserByEmail(email);
 
-        if (!user) {
+        if (!user || !user.passwordHash) {
           await dummyPasswordVerify(password);
           return res.status(401).json({
             success: false,
@@ -551,6 +599,216 @@ export function createAuthRouter(options: AuthRouterOptions = {}): Router {
           code: 'AUTH_INTERNAL_ERROR',
           message: 'Unable to reset password right now.',
         });
+      }
+    }
+  );
+
+  router.get('/api/auth/oauth/:provider', oauthLimiter, async (req: Request, res: Response) => {
+    const rawProvider = String(req.params.provider ?? '').trim().toLowerCase();
+    if (!isSupportedOAuthProvider(rawProvider)) {
+      return res.status(404).json({
+        success: false,
+        code: 'UNKNOWN_OAUTH_PROVIDER',
+        message: 'Unsupported OAuth provider.',
+      });
+    }
+
+    const provider = rawProvider;
+    const oauthConfig = resolveOAuthConfig(options.oauthConfig);
+    const credentials = oauthConfig[provider];
+    if (!credentials) {
+      return res.redirect(302, buildOAuthErrorRedirect(req, 'provider_not_configured', provider));
+    }
+
+    const appBaseUrl = resolveAppBaseUrl(req, options.appBaseUrl);
+    if (!appBaseUrl) {
+      console.error('OAuth redirect skipped: APP_URL / VERCEL_URL is not configured in production.');
+      return res.redirect(302, buildOAuthErrorRedirect(req, 'server_misconfigured', provider));
+    }
+
+    const store = getStore();
+    if (!store.createOAuthState) {
+      return res.redirect(302, buildOAuthErrorRedirect(req, 'server_misconfigured', provider));
+    }
+
+    try {
+      const now = nowFn();
+      cleanupExpiredSessionsIfDue(store, now);
+
+      const rawState = generateOAuthRandomToken();
+      const rawBinding = generateOAuthRandomToken();
+      const codeVerifier = generateOAuthRandomToken();
+      const codeChallenge = computePkceCodeChallenge(codeVerifier);
+      const nonce = provider === 'google' ? generateOAuthRandomToken() : null;
+      const expiresAt = new Date(now.getTime() + OAUTH_STATE_TTL_MS);
+
+      await store.createOAuthState({
+        provider,
+        stateHash: hashOAuthToken(rawState),
+        bindingHash: hashOAuthToken(rawBinding),
+        codeVerifier,
+        nonce,
+        expiresAt,
+      });
+
+      const redirectUri = `${appBaseUrl}/api/auth/oauth/${provider}/callback`;
+      const authorizationUrl =
+        provider === 'google'
+          ? buildGoogleAuthorizationUrl({
+              clientId: credentials.clientId,
+              redirectUri,
+              state: rawState,
+              codeChallenge,
+              nonce: nonce!,
+            })
+          : buildGitHubAuthorizationUrl({
+              clientId: credentials.clientId,
+              redirectUri,
+              state: rawState,
+              codeChallenge,
+            });
+
+      res.setHeader(
+        'Set-Cookie',
+        formatOAuthStateCookieHeader(rawBinding, OAUTH_STATE_TTL_MINUTES * 60, {
+          secure: shouldUseSecureCookie(req),
+        })
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      return res.redirect(302, authorizationUrl);
+    } catch (err) {
+      console.error(
+        `OAuth initiation error (${provider}):`,
+        err instanceof Error ? err.message : 'Unexpected OAuth initiation failure'
+      );
+      return res.redirect(302, buildOAuthErrorRedirect(req, 'oauth_failed', provider));
+    }
+  });
+
+  router.get(
+    '/api/auth/oauth/:provider/callback',
+    oauthLimiter,
+    async (req: Request, res: Response) => {
+      const rawProvider = String(req.params.provider ?? '').trim().toLowerCase();
+      if (!isSupportedOAuthProvider(rawProvider)) {
+        return res.status(404).json({
+          success: false,
+          code: 'UNKNOWN_OAUTH_PROVIDER',
+          message: 'Unsupported OAuth provider.',
+        });
+      }
+
+      const provider = rawProvider;
+      const secureCookie = shouldUseSecureCookie(req);
+      const clearOAuthCookie = clearOAuthStateCookieHeader({ secure: secureCookie });
+      res.setHeader('Cache-Control', 'no-store');
+
+      const redirectWithError = (code: OAuthErrorCode) => {
+        res.setHeader('Set-Cookie', clearOAuthCookie);
+        return res.redirect(302, buildOAuthErrorRedirect(req, code, provider));
+      };
+
+      const oauthConfig = resolveOAuthConfig(options.oauthConfig);
+      const credentials = oauthConfig[provider];
+      if (!credentials) {
+        return redirectWithError('provider_not_configured');
+      }
+
+      const appBaseUrl = resolveAppBaseUrl(req, options.appBaseUrl);
+      if (!appBaseUrl) {
+        return redirectWithError('server_misconfigured');
+      }
+
+      const providerError =
+        typeof req.query.error === 'string' ? req.query.error.trim().toLowerCase() : '';
+      if (providerError) {
+        return redirectWithError(providerError === 'access_denied' ? 'cancelled' : 'oauth_failed');
+      }
+
+      const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+      const rawState = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+      const cookies = parseCookies(req.headers.cookie);
+      const rawBinding = cookies[OAUTH_STATE_COOKIE_NAME]?.trim() ?? '';
+
+      if (!code || !rawState || !rawBinding) {
+        return redirectWithError('invalid_state');
+      }
+
+      const store = getStore();
+      if (!store.consumeOAuthState || !store.findOrCreateOAuthUser) {
+        return redirectWithError('server_misconfigured');
+      }
+
+      try {
+        const now = nowFn();
+        const stateResult = await store.consumeOAuthState({
+          provider,
+          stateHash: hashOAuthToken(rawState),
+          rawBinding,
+          now,
+        });
+
+        if (!stateResult.ok) {
+          return redirectWithError('invalid_state');
+        }
+
+        const redirectUri = `${appBaseUrl}/api/auth/oauth/${provider}/callback`;
+        const verifiedProfile =
+          provider === 'google'
+            ? await exchangeAndVerifyGoogleCode({
+                code,
+                codeVerifier: stateResult.codeVerifier,
+                expectedNonce: stateResult.nonce ?? '',
+                redirectUri,
+                credentials,
+                fetchImpl: options.oauthFetch,
+                nowSec: Math.floor(now.getTime() / 1000),
+                jwksKeys: options.googleJwksKeys,
+              })
+            : await exchangeAndVerifyGitHubCode({
+                code,
+                codeVerifier: stateResult.codeVerifier,
+                redirectUri,
+                credentials,
+                fetchImpl: options.oauthFetch,
+              });
+
+        const accountResult = await store.findOrCreateOAuthUser(verifiedProfile);
+        if (!('user' in accountResult)) {
+          return redirectWithError(
+            accountResult.code === 'UNAUTHORIZED_ACCOUNT_LINK'
+              ? 'account_conflict'
+              : 'unverified_email'
+          );
+        }
+
+        const rawSessionToken = generateSessionToken();
+        const sessionTokenHash = hashSessionToken(rawSessionToken);
+        const { expiresAt, maxAgeSeconds } = computeSessionExpiry(false, now);
+
+        await store.createSession({
+          userId: accountResult.user.id,
+          tokenHash: sessionTokenHash,
+          expiresAt,
+        });
+
+        res.setHeader('Set-Cookie', [
+          clearOAuthCookie,
+          formatSessionCookieHeader(rawSessionToken, maxAgeSeconds, {
+            secure: secureCookie,
+          }),
+        ]);
+
+        return res.redirect(302, `${appBaseUrl}/`);
+      } catch (err) {
+        if (err instanceof OAuthExchangeError) {
+          return redirectWithError(err.code);
+        }
+        console.error(
+          `OAuth callback error (${provider}):`,
+          err instanceof Error ? err.message : 'Unexpected OAuth callback failure'
+        );
+        return redirectWithError('oauth_failed');
       }
     }
   );

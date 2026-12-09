@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import express from 'express';
@@ -30,6 +31,13 @@ import { createAuthRouter } from '../authRoutes.ts';
 import { createExpressApp } from '../app.ts';
 import { buildPasswordResetEmailContent, resolveAppBaseUrl } from '../email.ts';
 import type { EmailService, PasswordResetEmailPayload } from '../email.ts';
+import {
+  OAUTH_STATE_COOKIE_NAME,
+  OAUTH_STATE_TTL_MS,
+  computePkceCodeChallenge,
+  constantTimeSha256Match,
+} from '../oauth.ts';
+import type { GoogleJwk, OAuthProvider } from '../oauth.ts';
 
 function createInMemoryAuthStore() {
   const usersById = new Map<string, StoredUserRecord>();
@@ -38,6 +46,30 @@ function createInMemoryAuthStore() {
   const resetTokensByHash = new Map<
     string,
     { id: string; userId: string; tokenHash: string; expiresAt: Date; usedAt: Date | null }
+  >();
+  const oauthStatesByHash = new Map<
+    string,
+    {
+      id: string;
+      provider: OAuthProvider;
+      stateHash: string;
+      bindingHash: string;
+      codeVerifier: string;
+      nonce: string | null;
+      expiresAt: Date;
+      usedAt: Date | null;
+    }
+  >();
+  const oauthAccountsByProviderId = new Map<
+    string,
+    {
+      id: string;
+      userId: string;
+      provider: OAuthProvider;
+      providerAccountId: string;
+      email: string | null;
+      avatarUrl: string | null;
+    }
   >();
   let seq = 0;
 
@@ -167,9 +199,137 @@ function createInMemoryAuthStore() {
 
       return { ok: true, userId: record.userId };
     },
+
+    async createOAuthState(input) {
+      seq += 1;
+      const id = `oas_${seq}`;
+      oauthStatesByHash.set(input.stateHash, {
+        id,
+        provider: input.provider,
+        stateHash: input.stateHash,
+        bindingHash: input.bindingHash,
+        codeVerifier: input.codeVerifier,
+        nonce: input.nonce,
+        expiresAt: input.expiresAt,
+        usedAt: null,
+      });
+      return { id };
+    },
+
+    async consumeOAuthState(input) {
+      const record = oauthStatesByHash.get(input.stateHash);
+      if (
+        !record ||
+        record.provider !== input.provider ||
+        record.usedAt !== null ||
+        record.expiresAt.getTime() <= input.now.getTime() ||
+        !constantTimeSha256Match(input.rawBinding, record.bindingHash)
+      ) {
+        return { ok: false, reason: 'invalid_or_expired' };
+      }
+      record.usedAt = input.now;
+      return {
+        ok: true,
+        codeVerifier: record.codeVerifier,
+        nonce: record.nonce,
+      };
+    },
+
+    async findOrCreateOAuthUser(input) {
+      const normalized = input.email.trim().toLowerCase();
+      if (!input.emailVerified || !normalized) {
+        return { ok: false, code: 'UNVERIFIED_EMAIL' };
+      }
+
+      const providerKey = `${input.provider}:${input.providerAccountId}`;
+      const existingOAuth = oauthAccountsByProviderId.get(providerKey);
+      if (existingOAuth) {
+        const user = usersById.get(existingOAuth.userId)!;
+        if (!user.avatarUrl && input.avatarUrl) {
+          user.avatarUrl = input.avatarUrl;
+        }
+        const { passwordHash: _ph, ...publicUser } = user;
+        return {
+          ok: true,
+          user: { ...publicUser, avatarUrl: user.avatarUrl ?? null } as AuthenticatedUser,
+          linkedExistingUser: false,
+          createdNewUser: false,
+        };
+      }
+
+      const existingUser = usersByEmail.get(normalized);
+      if (existingUser) {
+        for (const acc of oauthAccountsByProviderId.values()) {
+          if (acc.userId === existingUser.id && acc.provider === input.provider) {
+            return { ok: false, code: 'UNAUTHORIZED_ACCOUNT_LINK' };
+          }
+        }
+        seq += 1;
+        oauthAccountsByProviderId.set(providerKey, {
+          id: `oaa_${seq}`,
+          userId: existingUser.id,
+          provider: input.provider,
+          providerAccountId: input.providerAccountId,
+          email: normalized,
+          avatarUrl: input.avatarUrl,
+        });
+        if (!existingUser.avatarUrl && input.avatarUrl) {
+          existingUser.avatarUrl = input.avatarUrl;
+        }
+        const { passwordHash: _ph, ...publicUser } = existingUser;
+        return {
+          ok: true,
+          user: { ...publicUser, avatarUrl: existingUser.avatarUrl ?? null } as AuthenticatedUser,
+          linkedExistingUser: true,
+          createdNewUser: false,
+        };
+      }
+
+      seq += 1;
+      const now = new Date();
+      const newUser: StoredUserRecord = {
+        id: `usr_${seq}`,
+        name: input.name,
+        email: normalized,
+        avatarUrl: input.avatarUrl,
+        passwordHash: null,
+        targetRole: 'Software Engineer',
+        experienceLevel: 'Beginner',
+        skills: [],
+        learningGoals: [],
+        completedGoalsCount: 0,
+        practiceRuns: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      usersById.set(newUser.id, newUser);
+      usersByEmail.set(newUser.email, newUser);
+      oauthAccountsByProviderId.set(providerKey, {
+        id: `oaa_${seq}`,
+        userId: newUser.id,
+        provider: input.provider,
+        providerAccountId: input.providerAccountId,
+        email: normalized,
+        avatarUrl: input.avatarUrl,
+      });
+      const { passwordHash: _ph, ...publicUser } = newUser;
+      return {
+        ok: true,
+        user: { ...publicUser, avatarUrl: newUser.avatarUrl ?? null } as AuthenticatedUser,
+        linkedExistingUser: false,
+        createdNewUser: true,
+      };
+    },
   };
 
-  return { store, usersByEmail, sessionsByTokenHash, resetTokensByHash };
+  return {
+    store,
+    usersByEmail,
+    sessionsByTokenHash,
+    resetTokensByHash,
+    oauthStatesByHash,
+    oauthAccountsByProviderId,
+  };
 }
 
 function dispatchExpress(
@@ -266,11 +426,27 @@ function dispatchExpress(
   });
 }
 
+function extractCookieValueByName(
+  setCookieHeader: string | string[] | undefined,
+  cookieName: string
+): string {
+  const entries = Array.isArray(setCookieHeader)
+    ? setCookieHeader
+    : setCookieHeader
+    ? [setCookieHeader]
+    : [];
+  for (const headerStr of entries) {
+    const cookiePair = headerStr.split(';')[0];
+    const parsed = parseCookies(cookiePair);
+    if (parsed[cookieName]) {
+      return parsed[cookieName];
+    }
+  }
+  return '';
+}
+
 function extractSessionCookieValue(setCookieHeader: string | string[] | undefined): string {
-  const headerStr = Array.isArray(setCookieHeader) ? setCookieHeader[0] : setCookieHeader ?? '';
-  const cookiePair = headerStr.split(';')[0];
-  const parsed = parseCookies(cookiePair);
-  return parsed[SESSION_COOKIE_NAME] ?? '';
+  return extractCookieValueByName(setCookieHeader, SESSION_COOKIE_NAME);
 }
 
 test('Argon2id hashes passwords with required parameters and verifies correctly', async () => {
@@ -800,4 +976,435 @@ test('Password reset email template includes branding, expiry, ignore warning, a
     if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = prevNodeEnv;
   }
+});
+
+function createSignedGoogleJwt(options: {
+  privateKey: crypto.KeyObject;
+  kid: string;
+  claims: Record<string, unknown>;
+}): string {
+  const headerB64 = Buffer.from(
+    JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: options.kid })
+  ).toString('base64url');
+  const payloadB64 = Buffer.from(JSON.stringify(options.claims)).toString('base64url');
+  const signature = crypto.sign(
+    'RSA-SHA256',
+    Buffer.from(`${headerB64}.${payloadB64}`, 'ascii'),
+    options.privateKey
+  );
+  return `${headerB64}.${payloadB64}.${signature.toString('base64url')}`;
+}
+
+test('Google and GitHub OAuth flows: new/existing users, account linking, private/unverified emails, cancellation, CSRF/replay, logout, and existing auth preservation', async () => {
+  const { store, usersByEmail, sessionsByTokenHash, oauthAccountsByProviderId } =
+    createInMemoryAuthStore();
+  let fakeNow = new Date('2026-12-09T12:00:00.000Z');
+
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const publicJwk = publicKey.export({ format: 'jwk' }) as Record<string, unknown>;
+  const googleJwk: GoogleJwk = {
+    kid: 'google-test-kid-1',
+    kty: 'RSA',
+    alg: 'RS256',
+    use: 'sig',
+    n: String(publicJwk.n),
+    e: String(publicJwk.e),
+  };
+
+  let googleMode: 'new_user' | 'existing_link' | 'unverified' | 'invalid_client' = 'new_user';
+  let githubMode: 'new_private_email' | 'unverified_only' | 'conflict_sub' | 'invalid_client' =
+    'new_private_email';
+  let lastGoogleCodeChallenge = '';
+  let lastGitHubCodeChallenge = '';
+  let lastGoogleNonce = '';
+
+  const oauthFetch = async (input: string | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const bodyParams = new URLSearchParams(typeof init?.body === 'string' ? init.body : '');
+
+    if (url === 'https://oauth2.googleapis.com/token') {
+      if (googleMode === 'invalid_client') {
+        return new Response(JSON.stringify({ error: 'invalid_client' }), { status: 401 });
+      }
+      const verifier = bodyParams.get('code_verifier') ?? '';
+      assert.equal(computePkceCodeChallenge(verifier), lastGoogleCodeChallenge);
+
+      const isLink = googleMode === 'existing_link';
+      const idToken = createSignedGoogleJwt({
+        privateKey,
+        kid: googleJwk.kid,
+        claims: {
+          iss: 'https://accounts.google.com',
+          aud: 'google-client-id-test',
+          sub: isLink ? 'google-sub-linked' : 'google-sub-1',
+          email: isLink ? 'pwuser@example.com' : 'google.new@example.com',
+          email_verified: googleMode !== 'unverified',
+          name: isLink ? 'PW User Google' : 'Grace Hopper',
+          picture: 'https://lh3.googleusercontent.com/avatar.png',
+          nonce: lastGoogleNonce,
+          exp: Math.floor(fakeNow.getTime() / 1000) + 300,
+        },
+      });
+      return new Response(
+        JSON.stringify({ access_token: 'g_tok', id_token: idToken, token_type: 'Bearer' }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+
+    if (url === 'https://github.com/login/oauth/access_token') {
+      if (githubMode === 'invalid_client') {
+        return new Response(
+          JSON.stringify({ error: 'incorrect_client_credentials' }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      const verifier = bodyParams.get('code_verifier') ?? '';
+      assert.equal(computePkceCodeChallenge(verifier), lastGitHubCodeChallenge);
+      return new Response(
+        JSON.stringify({ access_token: 'gh_tok', token_type: 'bearer', scope: 'read:user user:email' }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+
+    if (url === 'https://api.github.com/user') {
+      return new Response(
+        JSON.stringify({
+          id: githubMode === 'conflict_sub' ? 999999 : 123456,
+          login: 'octocat',
+          name: 'Ada Lovelace',
+          email: null, // private email omitted from /user
+          avatar_url: 'https://avatars.githubusercontent.com/u/123456?v=4',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+
+    if (url === 'https://api.github.com/user/emails') {
+      if (githubMode === 'unverified_only') {
+        return new Response(
+          JSON.stringify([{ email: 'unverified@example.com', primary: true, verified: false }]),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      const email =
+        githubMode === 'conflict_sub' ? 'ada.private@example.com' : 'ada.private@example.com';
+      return new Response(
+        JSON.stringify([
+          { email: 'unverified-secondary@example.com', primary: false, verified: false },
+          { email, primary: true, verified: true },
+        ]),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+
+    throw new Error(`Unexpected OAuth fetch URL in test: ${url}`);
+  };
+
+  const sentEmails: PasswordResetEmailPayload[] = [];
+  const mockEmailService: EmailService = {
+    isConfigured: true,
+    async sendPasswordResetEmail(payload) {
+      sentEmails.push(payload);
+      return { sent: true, mode: 'smtp' };
+    },
+  };
+
+  const app = createExpressApp({
+    authStore: store,
+    emailService: mockEmailService,
+    appBaseUrl: 'https://rolespring.example.com',
+    oauthConfig: {
+      google: { clientId: 'google-client-id-test', clientSecret: 'google-secret-test' },
+      github: { clientId: 'github-client-id-test', clientSecret: 'github-secret-test' },
+    },
+    oauthFetch,
+    googleJwksKeys: [googleJwk],
+    geminiApiKey: 'MY_GEMINI_API_KEY',
+  });
+
+  // Override `now` in a dedicated router too? `createExpressApp` uses real Date; keep fakeNow synchronized with real clock window.
+  fakeNow = new Date();
+
+  const startOAuth = async (provider: 'google' | 'github') => {
+    const res = await dispatchExpress(app, {
+      method: 'GET',
+      url: `/api/auth/oauth/${provider}`,
+    });
+    assert.equal(res.status, 302);
+    const location = String(res.headers.location);
+    const authUrl = new URL(location);
+    const state = authUrl.searchParams.get('state') ?? '';
+    const codeChallenge = authUrl.searchParams.get('code_challenge') ?? '';
+    const nonce = authUrl.searchParams.get('nonce') ?? '';
+    const binding = extractCookieValueByName(res.headers['set-cookie'], OAUTH_STATE_COOKIE_NAME);
+    assert.ok(state.length >= 32);
+    assert.ok(codeChallenge.length >= 32);
+    assert.ok(binding.length >= 32);
+    if (provider === 'google') {
+      lastGoogleCodeChallenge = codeChallenge;
+      lastGoogleNonce = nonce;
+    } else {
+      lastGitHubCodeChallenge = codeChallenge;
+    }
+    return { state, binding };
+  };
+
+  // 1. New user signs in using Google
+  googleMode = 'new_user';
+  const g1 = await startOAuth('google');
+  const g1Cb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/google/callback?code=g_code_1&state=${encodeURIComponent(g1.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${g1.binding}` },
+  });
+  assert.equal(g1Cb.status, 302);
+  assert.equal(g1Cb.headers.location, 'https://rolespring.example.com/');
+  const googleSessionToken = extractSessionCookieValue(g1Cb.headers['set-cookie']);
+  assert.ok(googleSessionToken);
+  const gUser = usersByEmail.get('google.new@example.com');
+  assert.ok(gUser);
+  assert.equal(gUser.passwordHash, null);
+  assert.equal(gUser.avatarUrl, 'https://lh3.googleusercontent.com/avatar.png');
+  assert.equal(oauthAccountsByProviderId.has('google:google-sub-1'), true);
+
+  // OAuth-only user attempting password login receives generic 401
+  const oauthPwLogin = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/login',
+    body: { email: 'google.new@example.com', password: 'AnyPassword123!' },
+  });
+  assert.equal(oauthPwLogin.status, 401);
+
+  // 2. Existing Google user signs in again (no duplicate User created)
+  const userCountAfterGoogle1 = usersByEmail.size;
+  const g2 = await startOAuth('google');
+  const g2Cb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/google/callback?code=g_code_2&state=${encodeURIComponent(g2.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${g2.binding}` },
+  });
+  assert.equal(g2Cb.status, 302);
+  assert.equal(g2Cb.headers.location, 'https://rolespring.example.com/');
+  assert.equal(usersByEmail.size, userCountAfterGoogle1);
+
+  // 8a. Replay attack with already-used OAuth state is rejected
+  const replayCb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/google/callback?code=g_code_2&state=${encodeURIComponent(g2.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${g2.binding}` },
+  });
+  assert.equal(replayCb.status, 302);
+  assert.match(String(replayCb.headers.location), /oauth_error=invalid_state/);
+
+  // 3 & 6. New GitHub user with private email (null on /user, verified on /user/emails)
+  githubMode = 'new_private_email';
+  const gh1 = await startOAuth('github');
+  const gh1Cb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/github/callback?code=gh_code_1&state=${encodeURIComponent(gh1.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${gh1.binding}` },
+  });
+  assert.equal(gh1Cb.status, 302);
+  assert.equal(gh1Cb.headers.location, 'https://rolespring.example.com/');
+  const ghSessionToken = extractSessionCookieValue(gh1Cb.headers['set-cookie']);
+  assert.ok(ghSessionToken);
+  const ghUser = usersByEmail.get('ada.private@example.com');
+  assert.ok(ghUser);
+  assert.equal(ghUser.name, 'Ada Lovelace');
+
+  // 4. Existing GitHub user signs in again (no duplicate User)
+  const userCountAfterGh1 = usersByEmail.size;
+  const gh2 = await startOAuth('github');
+  const gh2Cb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/github/callback?code=gh_code_2&state=${encodeURIComponent(gh2.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${gh2.binding}` },
+  });
+  assert.equal(gh2Cb.status, 302);
+  assert.equal(gh2Cb.headers.location, 'https://rolespring.example.com/');
+  assert.equal(usersByEmail.size, userCountAfterGh1);
+
+  // 5. User cancels OAuth authorization
+  const cancelStart = await startOAuth('github');
+  const cancelCb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/github/callback?error=access_denied&state=${encodeURIComponent(cancelStart.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${cancelStart.binding}` },
+  });
+  assert.equal(cancelCb.status, 302);
+  assert.match(String(cancelCb.headers.location), /oauth_error=cancelled&provider=github/);
+
+  // 6b. Provider returns only unverified email -> rejected cleanly
+  githubMode = 'unverified_only';
+  const unvGh = await startOAuth('github');
+  const unvGhCb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/github/callback?code=gh_code_unv&state=${encodeURIComponent(unvGh.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${unvGh.binding}` },
+  });
+  assert.equal(unvGhCb.status, 302);
+  assert.match(String(unvGhCb.headers.location), /oauth_error=unverified_email/);
+  assert.equal(usersByEmail.has('unverified@example.com'), false);
+
+  googleMode = 'unverified';
+  const unvG = await startOAuth('google');
+  const unvGCb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/google/callback?code=g_code_unv&state=${encodeURIComponent(unvG.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${unvG.binding}` },
+  });
+  assert.equal(unvGCb.status, 302);
+  assert.match(String(unvGCb.headers.location), /oauth_error=unverified_email/);
+
+  // 7a. Existing email/password user links Google securely via verified email (no duplicate account)
+  const regPwRes = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/register',
+    body: {
+      name: 'Password User',
+      email: 'pwuser@example.com',
+      password: 'PwUserPass123!',
+    },
+  });
+  assert.equal(regPwRes.status, 201);
+  const pwUserId = regPwRes.body.user.id;
+  const userCountBeforeLink = usersByEmail.size;
+
+  googleMode = 'existing_link';
+  const linkStart = await startOAuth('google');
+  const linkCb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/google/callback?code=g_code_link&state=${encodeURIComponent(linkStart.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${linkStart.binding}` },
+  });
+  assert.equal(linkCb.status, 302);
+  assert.equal(linkCb.headers.location, 'https://rolespring.example.com/');
+  assert.equal(usersByEmail.size, userCountBeforeLink);
+  assert.equal(oauthAccountsByProviderId.get('google:google-sub-linked')?.userId, pwUserId);
+
+  // 7b. Unauthorized account linking attempt (different GitHub sub for email already linked to GitHub)
+  githubMode = 'conflict_sub';
+  const conflictStart = await startOAuth('github');
+  const conflictCb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/github/callback?code=gh_conflict&state=${encodeURIComponent(conflictStart.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${conflictStart.binding}` },
+  });
+  assert.equal(conflictCb.status, 302);
+  assert.match(String(conflictCb.headers.location), /oauth_error=account_conflict/);
+
+  // 8b. Invalid provider credentials and missing CSRF cookie
+  googleMode = 'invalid_client';
+  const badCredStart = await startOAuth('google');
+  const badCredCb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/google/callback?code=g_bad&state=${encodeURIComponent(badCredStart.state)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${badCredStart.binding}` },
+  });
+  assert.equal(badCredCb.status, 302);
+  assert.match(String(badCredCb.headers.location), /oauth_error=invalid_credentials/);
+
+  const missingCookieStart = await startOAuth('github');
+  const missingCookieCb = await dispatchExpress(app, {
+    method: 'GET',
+    url: `/api/auth/oauth/github/callback?code=gh_bad&state=${encodeURIComponent(missingCookieStart.state)}`,
+  });
+  assert.equal(missingCookieCb.status, 302);
+  assert.match(String(missingCookieCb.headers.location), /oauth_error=invalid_state/);
+
+  // 12. Protected routes remain protected without cookie and succeed with OAuth session cookie
+  const unauthProfile = await dispatchExpress(app, { method: 'GET', url: '/api/auth/me' });
+  assert.equal(unauthProfile.status, 401);
+
+  const authMeGoogle = await dispatchExpress(app, {
+    method: 'GET',
+    url: '/api/auth/me',
+    headers: { cookie: `${SESSION_COOKIE_NAME}=${googleSessionToken}` },
+  });
+  assert.equal(authMeGoogle.status, 200);
+  assert.equal(authMeGoogle.body.user.email, 'google.new@example.com');
+
+  // 9. OAuth user successfully logs out
+  const logoutRes = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/logout',
+    headers: { cookie: `${SESSION_COOKIE_NAME}=${googleSessionToken}` },
+  });
+  assert.equal(logoutRes.status, 200);
+  assert.equal(sessionsByTokenHash.has(hashSessionToken(googleSessionToken)), false);
+  const afterLogoutMe = await dispatchExpress(app, {
+    method: 'GET',
+    url: '/api/auth/me',
+    headers: { cookie: `${SESSION_COOKIE_NAME}=${googleSessionToken}` },
+  });
+  assert.equal(afterLogoutMe.status, 401);
+
+  // 10 & 11. Existing email/password login + forgot-password/reset-password still work
+  const pwLogin = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/login',
+    body: { email: 'pwuser@example.com', password: 'PwUserPass123!' },
+  });
+  assert.equal(pwLogin.status, 200);
+
+  const forgotPw = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/forgot-password',
+    body: { email: 'pwuser@example.com' },
+  });
+  assert.equal(forgotPw.status, 200);
+  assert.equal(sentEmails.length, 1);
+  const resetTok = new URL(sentEmails[0].resetUrl).searchParams.get('token') ?? '';
+  const resetPw = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/reset-password',
+    body: { token: resetTok, newPassword: 'NewPwUserPass456!' },
+  });
+  assert.equal(resetPw.status, 200);
+  const newPwLogin = await dispatchExpress(app, {
+    method: 'POST',
+    url: '/api/auth/login',
+    body: { email: 'pwuser@example.com', password: 'NewPwUserPass456!' },
+  });
+  assert.equal(newPwLogin.status, 200);
+
+  // Also ensure expired OAuthState and unconfigured providers are rejected cleanly
+  let expNow = new Date('2026-12-09T12:00:00.000Z');
+  const expApp = express();
+  expApp.use(
+    createAuthRouter({
+      getStore: () => store,
+      appBaseUrl: 'https://rolespring.example.com',
+      oauthConfig: {
+        google: { clientId: 'gid', clientSecret: 'gsec' },
+        github: null,
+      },
+      now: () => expNow,
+    })
+  );
+
+  const unconfiguredRes = await dispatchExpress(expApp, {
+    method: 'GET',
+    url: '/api/auth/oauth/github',
+  });
+  assert.equal(unconfiguredRes.status, 302);
+  assert.match(String(unconfiguredRes.headers.location), /oauth_error=provider_not_configured/);
+
+  const expStart = await dispatchExpress(expApp, {
+    method: 'GET',
+    url: '/api/auth/oauth/google',
+  });
+  const expState = new URL(String(expStart.headers.location)).searchParams.get('state') ?? '';
+  const expBinding = extractCookieValueByName(
+    expStart.headers['set-cookie'],
+    OAUTH_STATE_COOKIE_NAME
+  );
+  expNow = new Date(expNow.getTime() + OAUTH_STATE_TTL_MS + 1000);
+  const expCallback = await dispatchExpress(expApp, {
+    method: 'GET',
+    url: `/api/auth/oauth/google/callback?code=any&state=${encodeURIComponent(expState)}`,
+    headers: { cookie: `${OAUTH_STATE_COOKIE_NAME}=${expBinding}` },
+  });
+  assert.equal(expCallback.status, 302);
+  assert.match(String(expCallback.headers.location), /oauth_error=invalid_state/);
 });
