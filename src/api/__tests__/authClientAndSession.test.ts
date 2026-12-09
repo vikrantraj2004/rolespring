@@ -8,6 +8,8 @@ import {
 import {
   INITIAL_AUTH_SESSION_STATE,
   evaluatePasswordStrength,
+  getOAuthStartUrl,
+  parseOAuthErrorFromSearch,
   performLogout,
   resolveAppAuthView,
   resolveAuthRouteFromLocation,
@@ -343,4 +345,32 @@ test('auth route parsing, password strength evaluator, forgotPassword, and reset
   assert.equal(resetOk.ok, true);
   assert.equal(clientCalls[1].url, '/api/auth/reset-password');
   assert.equal(JSON.parse(clientCalls[1].body ?? '{}').token, 'tok_123');
+});
+
+test('OAuth start URLs and OAuth callback error parsing work for Google and GitHub', () => {
+  assert.equal(getOAuthStartUrl('google'), '/api/auth/oauth/google');
+  assert.equal(getOAuthStartUrl('github'), '/api/auth/oauth/github');
+
+  assert.equal(parseOAuthErrorFromSearch(''), null);
+  assert.equal(parseOAuthErrorFromSearch('?foo=bar'), null);
+  assert.match(
+    parseOAuthErrorFromSearch('?oauth_error=cancelled&provider=google') ?? '',
+    /Google sign-in was cancelled/i
+  );
+  assert.match(
+    parseOAuthErrorFromSearch('?oauth_error=unverified_email&provider=github') ?? '',
+    /GitHub account must have a verified email/i
+  );
+  assert.match(
+    parseOAuthErrorFromSearch('?oauth_error=account_conflict&provider=github') ?? '',
+    /already linked to a different GitHub account/i
+  );
+  assert.match(
+    parseOAuthErrorFromSearch('?oauth_error=invalid_state&provider=google') ?? '',
+    /Google sign-in session expired/i
+  );
+  assert.match(
+    parseOAuthErrorFromSearch('?oauth_error=provider_not_configured&provider=google') ?? '',
+    /not configured/i
+  );
 });

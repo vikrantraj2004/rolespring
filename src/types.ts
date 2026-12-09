@@ -2,6 +2,7 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  avatarUrl?: string | null;
   targetRole?: string;
   experienceLevel?: string;
   skills?: string[];
@@ -16,6 +17,7 @@ export interface BackendAuthUser {
   id: string;
   name: string;
   email: string;
+  avatarUrl?: string | null;
   targetRole?: string;
   experienceLevel?: string;
   skills?: string[];

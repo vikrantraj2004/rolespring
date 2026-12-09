@@ -5,6 +5,8 @@ import type { PrismaClient } from '@prisma/client';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { isProductionRuntime, isVercelRuntime } from './aiClient.js';
 import { getPrisma } from './db.js';
+import { constantTimeSha256Match } from './oauth.js';
+import type { OAuthProvider } from './oauth.ts';
 
 export const SESSION_COOKIE_NAME = 'rs_session';
 export const SESSION_TTL_DEFAULT_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -37,6 +39,7 @@ export interface AuthenticatedUser {
   id: string;
   name: string;
   email: string;
+  avatarUrl?: string | null;
   targetRole: string;
   experienceLevel: string;
   skills: string[];
@@ -48,7 +51,7 @@ export interface AuthenticatedUser {
 }
 
 export interface StoredUserRecord extends AuthenticatedUser {
-  passwordHash: string;
+  passwordHash: string | null;
 }
 
 export interface StoredSessionRecord {
@@ -100,6 +103,35 @@ export interface AuthStore {
     now: Date;
   }): Promise<{ ok: true; userId: string } | { ok: false; reason: 'invalid_or_expired' }>;
   deleteExpiredPasswordResetTokens?(now?: Date): Promise<number>;
+  createOAuthState?(input: {
+    provider: OAuthProvider;
+    stateHash: string;
+    bindingHash: string;
+    codeVerifier: string;
+    nonce: string | null;
+    expiresAt: Date;
+  }): Promise<{ id: string }>;
+  consumeOAuthState?(input: {
+    provider: OAuthProvider;
+    stateHash: string;
+    rawBinding: string;
+    now: Date;
+  }): Promise<
+    | { ok: true; codeVerifier: string; nonce: string | null }
+    | { ok: false; reason: 'invalid_or_expired' }
+  >;
+  findOrCreateOAuthUser?(input: {
+    provider: OAuthProvider;
+    providerAccountId: string;
+    email: string;
+    emailVerified: boolean;
+    name: string;
+    avatarUrl: string | null;
+  }): Promise<
+    | { ok: true; user: AuthenticatedUser; linkedExistingUser: boolean; createdNewUser: boolean }
+    | { ok: false; code: 'UNAUTHORIZED_ACCOUNT_LINK' | 'UNVERIFIED_EMAIL' }
+  >;
+  deleteExpiredOAuthStates?(now?: Date): Promise<number>;
 }
 
 declare global {
@@ -115,6 +147,7 @@ export const SAFE_USER_SELECT = {
   id: true,
   name: true,
   email: true,
+  avatarUrl: true,
   targetRole: true,
   experienceLevel: true,
   skills: true,
@@ -130,6 +163,7 @@ export function toPublicUser(user: AuthenticatedUser | StoredUserRecord): Authen
     id: user.id,
     name: user.name,
     email: user.email,
+    avatarUrl: user.avatarUrl ?? null,
     targetRole: user.targetRole,
     experienceLevel: user.experienceLevel,
     skills: Array.isArray(user.skills) ? [...user.skills] : [],
@@ -154,7 +188,10 @@ export async function hashPassword(plainPassword: string): Promise<string> {
   return argon2Hash(plainPassword, ARGON2ID_OPTIONS);
 }
 
-export async function verifyPassword(passwordHash: string, plainPassword: string): Promise<boolean> {
+export async function verifyPassword(
+  passwordHash: string | null | undefined,
+  plainPassword: string
+): Promise<boolean> {
   if (!passwordHash || !plainPassword) return false;
   try {
     return await argon2Verify(passwordHash, plainPassword);
@@ -451,6 +488,207 @@ export function createPrismaAuthStore(prisma: PrismaClient = getPrisma()): AuthS
 
     async deleteExpiredPasswordResetTokens(now: Date = new Date()): Promise<number> {
       const result = await prisma.passwordResetToken.deleteMany({
+        where: {
+          expiresAt: {
+            lte: now,
+          },
+        },
+      });
+      return result.count;
+    },
+
+    async createOAuthState(input) {
+      return prisma.oAuthState.create({
+        data: {
+          provider: input.provider,
+          stateHash: input.stateHash,
+          bindingHash: input.bindingHash,
+          codeVerifier: input.codeVerifier,
+          nonce: input.nonce,
+          expiresAt: input.expiresAt,
+        },
+        select: { id: true },
+      });
+    },
+
+    async consumeOAuthState(input) {
+      const record = await prisma.oAuthState.findUnique({
+        where: { stateHash: input.stateHash },
+        select: {
+          id: true,
+          provider: true,
+          bindingHash: true,
+          codeVerifier: true,
+          nonce: true,
+          expiresAt: true,
+          usedAt: true,
+        },
+      });
+
+      if (
+        !record ||
+        record.provider !== input.provider ||
+        record.usedAt !== null ||
+        record.expiresAt.getTime() <= input.now.getTime() ||
+        !constantTimeSha256Match(input.rawBinding, record.bindingHash)
+      ) {
+        return { ok: false, reason: 'invalid_or_expired' } as const;
+      }
+
+      return prisma.$transaction(async (tx) => {
+        const claimed = await tx.oAuthState.updateMany({
+          where: {
+            id: record.id,
+            provider: input.provider,
+            usedAt: null,
+            expiresAt: { gt: input.now },
+          },
+          data: {
+            usedAt: input.now,
+          },
+        });
+
+        if (claimed.count !== 1) {
+          return { ok: false, reason: 'invalid_or_expired' } as const;
+        }
+
+        return {
+          ok: true,
+          codeVerifier: record.codeVerifier,
+          nonce: record.nonce,
+        } as const;
+      }, PRISMA_TX_OPTIONS);
+    },
+
+    async findOrCreateOAuthUser(input) {
+      const normalizedEmail = normalizeEmail(input.email);
+      if (!input.emailVerified || !isValidEmail(normalizedEmail)) {
+        return { ok: false, code: 'UNVERIFIED_EMAIL' } as const;
+      }
+
+      return prisma.$transaction(async (tx) => {
+        // 1. Existing linked OAuth account takes precedence.
+        const existingOAuth = await tx.oAuthAccount.findUnique({
+          where: {
+            provider_providerAccountId: {
+              provider: input.provider,
+              providerAccountId: input.providerAccountId,
+            },
+          },
+          include: {
+            user: true,
+          },
+        });
+
+        if (existingOAuth) {
+          if (
+            existingOAuth.email !== normalizedEmail ||
+            (input.avatarUrl && existingOAuth.avatarUrl !== input.avatarUrl)
+          ) {
+            await tx.oAuthAccount.update({
+              where: { id: existingOAuth.id },
+              data: {
+                email: normalizedEmail,
+                ...(input.avatarUrl ? { avatarUrl: input.avatarUrl } : {}),
+              },
+            });
+          }
+
+          let userRecord = existingOAuth.user;
+          if (!userRecord.avatarUrl && input.avatarUrl) {
+            userRecord = await tx.user.update({
+              where: { id: userRecord.id },
+              data: { avatarUrl: input.avatarUrl },
+            });
+          }
+
+          return {
+            ok: true,
+            user: toPublicUser(userRecord),
+            linkedExistingUser: false,
+            createdNewUser: false,
+          } as const;
+        }
+
+        // 2. Match existing user solely by provider-verified email.
+        const existingUser = await tx.user.findUnique({
+          where: { email: normalizedEmail },
+          include: {
+            oauthAccounts: {
+              where: { provider: input.provider },
+              select: { id: true, providerAccountId: true },
+            },
+          },
+        });
+
+        if (existingUser) {
+          // Reject if this user already linked a different account for the same provider.
+          if (existingUser.oauthAccounts.length > 0) {
+            return { ok: false, code: 'UNAUTHORIZED_ACCOUNT_LINK' } as const;
+          }
+
+          await tx.oAuthAccount.create({
+            data: {
+              userId: existingUser.id,
+              provider: input.provider,
+              providerAccountId: input.providerAccountId,
+              email: normalizedEmail,
+              avatarUrl: input.avatarUrl,
+            },
+          });
+
+          let updatedUser = existingUser;
+          if (!existingUser.avatarUrl && input.avatarUrl) {
+            updatedUser = await tx.user.update({
+              where: { id: existingUser.id },
+              data: { avatarUrl: input.avatarUrl },
+              include: {
+                oauthAccounts: {
+                  where: { provider: input.provider },
+                  select: { id: true, providerAccountId: true },
+                },
+              },
+            });
+          }
+
+          return {
+            ok: true,
+            user: toPublicUser(updatedUser),
+            linkedExistingUser: true,
+            createdNewUser: false,
+          } as const;
+        }
+
+        // 3. Create new OAuth user (passwordHash remains null) + linked OAuthAccount atomically.
+        const createdUser = await tx.user.create({
+          data: {
+            name: input.name,
+            email: normalizedEmail,
+            passwordHash: null,
+            avatarUrl: input.avatarUrl,
+            oauthAccounts: {
+              create: {
+                provider: input.provider,
+                providerAccountId: input.providerAccountId,
+                email: normalizedEmail,
+                avatarUrl: input.avatarUrl,
+              },
+            },
+          },
+          select: SAFE_USER_SELECT,
+        });
+
+        return {
+          ok: true,
+          user: toPublicUser(createdUser),
+          linkedExistingUser: false,
+          createdNewUser: true,
+        } as const;
+      }, PRISMA_TX_OPTIONS);
+    },
+
+    async deleteExpiredOAuthStates(now: Date = new Date()): Promise<number> {
+      const result = await prisma.oAuthState.deleteMany({
         where: {
           expiresAt: {
             lte: now,

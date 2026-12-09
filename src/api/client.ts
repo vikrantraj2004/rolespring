@@ -93,6 +93,7 @@ export function mapBackendUser(raw: BackendAuthUser): User {
     id: raw.id,
     name: raw.name,
     email: raw.email,
+    ...(raw.avatarUrl !== undefined ? { avatarUrl: raw.avatarUrl } : {}),
     targetRole: raw.targetRole || 'Software Engineer',
     experienceLevel: raw.experienceLevel || 'Beginner',
     skills: Array.isArray(raw.skills) ? [...raw.skills] : [],
